@@ -1755,6 +1755,7 @@ Detalhes: HANDOFF 9.40.
 - [x] Integrar transições de animação nos seis animais, escovação e chamado compartilhados, passos variados e interação no lote.
 - [x] Corrigir a pausa e a contagem de tempo na Corrida e na Bolinha. Verificar a cidade animada, áudio e vídeo entregues ao segundo perfil, reabertura sem rede e as 16 telas.
 - [x] Gerar e verificar o APK Android 1.1 que atualiza o pacote anterior.
+- [x] Publicar `c676126` e conferir a interface, os arquivos de entrada, o cache v12, a saúde da API e a origem do APK nos dois domínios.
 - [ ] Validar o microfone, o áudio e os dados móveis no iPhone e no Android físicos do casal.
 
 Detalhes na seção 9.41 do HANDOFF.
