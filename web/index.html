@@ -24,9 +24,44 @@
       ;(function () {
         var CHAVE = 'casal.recuperando'
 
+        function recarregar() {
+          var query = new URLSearchParams(location.search)
+          query.delete('recuperado')
+          var original = query.toString()
+          location.replace(location.pathname + '?' + (original ? original + '&' : '') + 'recuperado=' + Date.now() + location.hash)
+        }
+
+        function mostrarFalha() {
+          function mostrar() {
+            var raiz = document.querySelector('#root')
+            if (!raiz || raiz.firstElementChild) return
+            var bloco = document.createElement('main')
+            bloco.setAttribute('role', 'alert')
+            bloco.setAttribute('data-casal-inicio', '')
+            bloco.style.cssText = 'margin:18vh auto 0;padding:24px;max-width:24rem;color:#45372e;font:16px/1.5 system-ui'
+            var titulo = document.createElement('h1')
+            titulo.textContent = navigator.onLine === false ? 'Sem conexão' : 'O app não terminou de abrir'
+            var texto = document.createElement('p')
+            texto.textContent = 'Quando a conexão estiver disponível, você pode abrir esta tela novamente.'
+            var botao = document.createElement('button')
+            botao.type = 'button'
+            botao.textContent = 'Tentar novamente'
+            botao.style.cssText = 'border:0;border-radius:8px;background:#345547;color:white;padding:12px 18px;font:inherit'
+            botao.addEventListener('click', recarregar)
+            bloco.append(titulo, texto, botao)
+            raiz.append(bloco)
+            window.addEventListener('online', function () { if (bloco.isConnected) recarregar() }, { once:true })
+          }
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mostrar, { once:true })
+          else mostrar()
+        }
+
         function recuperar() {
-          if (sessionStorage.getItem(CHAVE)) return
-          sessionStorage.setItem(CHAVE, '1')
+          var tentou
+          try { tentou = sessionStorage.getItem(CHAVE) }
+          catch (_) { tentou = new URLSearchParams(location.search).has('recuperado') }
+          if (tentou || navigator.onLine === false) { mostrarFalha(); return }
+          try { sessionStorage.setItem(CHAVE, '1') } catch (_) {}
           // Recarregar FURANDO O CACHE HTTP.
           //
           // `location.reload()` nao basta, e foi por isso que a recuperacao nao
@@ -34,30 +69,30 @@
           // HTTP do navegador continua guardando o 404 do bundle — e era ele que
           // prendia o aparelho no fundo rosa. Um endereco diferente e a unica
           // forma garantida de o navegador ir buscar de novo.
-          var recarregar = function () {
-            var u = location.pathname + '?recuperado=' + Date.now() + location.hash
-            location.replace(u)
-          }
           try {
-            Promise.all([
+            var limpeza = Promise.all([
               navigator.serviceWorker && navigator.serviceWorker.getRegistrations
                 ? navigator.serviceWorker.getRegistrations().then(function (rs) {
-                    return Promise.all(rs.map(function (r) { return r.unregister() }))
+                    return Promise.all(rs.filter(function (r) { return r.scope === location.origin + '/' })
+                      .map(function (r) { return r.unregister() }))
                   })
                 : Promise.resolve(),
               window.caches
                 ? caches.keys().then(function (ks) {
-                    return Promise.all(ks.map(function (k) { return caches.delete(k) }))
+                    return Promise.all(ks.filter(function (k) { return /^casal-v\d+$/.test(k) })
+                      .map(function (k) { return caches.delete(k) }))
                   })
                 : Promise.resolve(),
-            ]).then(recarregar, recarregar)
+            ])
+            Promise.race([limpeza, new Promise(function (done) { setTimeout(done, 1500) })]).then(recarregar, recarregar)
           } catch (_) { recarregar() }
         }
 
         // Bundle ou CSS com hash antigo que ja nao existe no servidor.
         window.addEventListener('error', function (e) {
           var alvo = e && e.target
-          if (!alvo || alvo === window) return
+          if (!alvo || (alvo.tagName !== 'SCRIPT' && !(alvo.tagName === 'LINK' && alvo.rel === 'stylesheet'))) return
+          if (document.querySelector('#root > *')) return
           var src = alvo.src || alvo.href || ''
           if (src.indexOf('/assets/') !== -1) recuperar()
         }, true)
@@ -78,7 +113,9 @@
           setTimeout(function () {
             var raiz = document.getElementById('root')
             if (raiz && !raiz.firstElementChild) recuperar()
-            else sessionStorage.removeItem(CHAVE)
+            else if (raiz && !raiz.querySelector('[data-casal-inicio]')) {
+              try { sessionStorage.removeItem(CHAVE) } catch (_) {}
+            }
           }, 8000)
         })
       })()

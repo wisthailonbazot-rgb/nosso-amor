@@ -1,0 +1,461 @@
+import * as THREE from 'three'
+import { acaoDe } from '../render/PetCanvas'
+import { createPetModel } from './petModel3d'
+import { makeGarden } from './petStageGarden'
+import { makeStageCamera } from './petStageCamera'
+import { makeStageProp } from './petStageProps'
+import { makeFetchView } from './petStageFetchView'
+import { bindBallAim } from './petStageBallAim'
+import { contactMap, mountainMap } from './petStageTextures'
+
+const clamp=THREE.MathUtils.clamp
+const propItems = new Set(['pet_petisco','pet_racao','pet_sushi','pet_bolo','pet_ossinho',
+  'pet_almofada','pet_varinha','pet_bolinha','pet_banho_kit','escovar'])
+
+const yieldToInput = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0))
+// O driver pode reutilizar os shaders em visitas posteriores. Só guardamos a espécie.
+const warmedSpecies = new Set()
+
+export async function mountPetStage(canvas, read, fail, signal) {
+  if(signal?.aborted) return
+  const renderer = new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'})
+  const cleanups = []
+  let disposed=false, readyToDraw=false, frame=0, previous=0, elapsed=0
+  function dispose() {
+    if(disposed) return
+    disposed=true
+    signal?.removeEventListener('abort',dispose)
+    cancelAnimationFrame(frame)
+    for(const cleanup of cleanups.reverse()) cleanup()
+    renderer.dispose()
+    // O contexto pertence exclusivamente a esta montagem.
+    if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
+  }
+  signal?.addEventListener('abort',dispose,{once:true})
+  try {
+    await yieldToInput()
+    if(disposed) return
+    renderer.shadowMap.enabled=true
+    renderer.shadowMap.type=THREE.PCFShadowMap
+    renderer.toneMapping=THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure=1.02
+    const scene=new THREE.Scene()
+    scene.fog=new THREE.FogExp2('#d7c8a8',0.046)
+    const camera=new THREE.PerspectiveCamera(34,1,0.09,60)
+    // A foto recebe luz à esquerda. Uma segunda luz suave devolve cor ao focinho.
+    scene.add(new THREE.HemisphereLight('#fff2d6','#949477',1.55))
+    const sunlight = new THREE.DirectionalLight('#ffddb0',2.65)
+    sunlight.position.set(-4.8,5.0,-2.8)
+    sunlight.castShadow=true
+    sunlight.shadow.mapSize.set(1024,1024)
+    Object.assign(sunlight.shadow.camera,{left:-5,right:5,top:4,bottom:-4,near:0.3,far:17})
+    sunlight.shadow.camera.updateProjectionMatrix()
+    sunlight.shadow.normalBias=0.016
+    sunlight.shadow.bias=-0.00035
+    sunlight.shadow.radius=2.4
+    scene.add(sunlight)
+    cleanups.push(()=>sunlight.shadow.dispose())
+    const fill=new THREE.DirectionalLight('#f1eadb',0.68)
+    fill.position.set(2,2.8,5)
+    scene.add(fill)
+    cleanups.push(makeGarden(scene,renderer,refresh))
+
+    scene.background=new THREE.Color('#d7c8a8')
+    function backdrop(map) {
+      if(disposed) {map.dispose(); return}
+      map.colorSpace=THREE.SRGBColorSpace
+      scene.background=map
+      cleanups.push(()=>map.dispose())
+      cropBackdrop()
+      refresh()
+    }
+    new THREE.TextureLoader().load('/cenarios/jardim-serra.webp',backdrop,undefined,()=>{
+      if(!disposed) backdrop(mountainMap())
+    })
+    await yieldToInput()
+    if(disposed) return
+
+    const actor=new THREE.Group()
+    actor.rotation.y=-0.53
+    actor.position.z=0.25
+    scene.add(actor)
+    const model=createPetModel(read().pet,{detail:'close'})
+    cleanups.push(()=>model.dispose())
+    model.update(read().pet,'parado',0,0,true)
+    model.root.updateMatrixWorld(true)
+    const bounds=new THREE.Box3().setFromObject(model.root)
+    const size=bounds.getSize(new THREE.Vector3())
+    const localHeight=size.y || 0.70
+    const dimensions={height:localHeight,front:Math.max(0.26,bounds.max.z)}
+    actor.add(model.root)
+    // A unidade do modelo é a mesma para as seis espécies e fases de crescimento.
+    actor.scale.setScalar(2.05)
+    const lens=makeStageCamera(camera,actor,model,localHeight)
+    const contact=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({
+      map:contactMap(),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,
+    }))
+    contact.scale.set(Math.max(0.58,size.x*0.98),Math.max(0.88,size.z*0.88),1)
+    contact.rotation.x=-Math.PI/2
+    contact.position.y=0.005
+    actor.add(contact)
+    cleanups.push(()=>{contact.geometry.dispose();contact.material.map.dispose();contact.material.dispose()})
+    const marker=new THREE.Mesh(new THREE.RingGeometry(0.12,0.142,36),new THREE.MeshBasicMaterial({
+      color:'#fff1c7',transparent:true,opacity:0.84,depthWrite:false,
+    }))
+    marker.rotation.x=-Math.PI/2
+    marker.visible=false
+    scene.add(marker)
+    cleanups.push(()=>{marker.geometry.dispose();marker.material.dispose()})
+    let item=null,itemCode=null,itemStart=0,lastEvent=null
+    cleanups.push(()=>item?.dispose())
+
+    const movement=window.matchMedia('(prefers-reduced-motion: reduce)')
+    const touchScreen=window.matchMedia('(pointer: coarse)')
+    const point=new THREE.Vector2(), ray=new THREE.Raycaster()
+    const floor=new THREE.Plane(new THREE.Vector3(0,1,0),0)
+    const hit=new THREE.Vector3()
+    const dest=new THREE.Vector3()
+    const toyAnchor=new THREE.Group()
+    toyAnchor.scale.copy(actor.scale)
+    scene.add(toyAnchor)
+    const throwFrom=new THREE.Vector3(), throwTo=new THREE.Vector3()
+    let visible=true, destination=false,called=false,pendingPoint=null
+    let speed=0,nextWander=3.2,gesture=null,reaction='',reactUntil=0,lastStroke=-Infinity
+    let lastSize='', sizeDirty=false, idlePose='parado', turn=actor.rotation.y, markerUntil=0
+    let fetchView=null,fetchGame=null
+    const back=new THREE.Vector3()
+    const touchRay=new THREE.Ray(), inversePose=new THREE.Matrix4()
+    const nearPet=bounds.clone().expandByScalar(0.14)
+    const pointerTarget=new THREE.Vector3(), attentionLocal=new THREE.Vector3()
+    let pointerUntil=0, pointing=false
+    cleanups.push(()=>fetchView?.dispose())
+
+    function lookAt(target,weight=1) {
+      if(!model.setAttention) return
+      if(target) {
+        model.setAttention(model.root.worldToLocal(attentionLocal.copy(target)),weight)
+        pointing=true
+      } else if(pointing) {
+        model.setAttention(null)
+        pointing=false
+      }
+    }
+
+    function cropBackdrop() {
+      const tex=scene.background
+      if(!tex.isTexture) return
+      const ratio=(tex.image.width/tex.image.height) || 1.5
+      // O horizonte fotográfico ocupa a parte superior da janela. O resto fica sob o terreno.
+      const span=0.70, aspect=camera.aspect/span
+      const u=Math.min(1,aspect/ratio), v=Math.min(1,ratio/aspect)
+      tex.repeat.set(u,v/span)
+      tex.offset.set((1-u)*0.43,1-v/span-(1-v)*0.66)
+    }
+    function resize() {
+      const w=canvas.clientWidth,h=canvas.clientHeight
+      if(!w || !h) return
+      const dpr=Math.min(window.devicePixelRatio || 1,1.65,Math.sqrt(1250000/(w*h)))
+      const game=read().playGame
+      const key=[w,h,dpr,!!game].join('/')
+      if(key===lastSize) return
+      lastSize=key
+      renderer.setPixelRatio(dpr)
+      renderer.setSize(w,h,false)
+      lens.layout(w/h,!!game)
+      cropBackdrop()
+      game?.setWidth((lens.wide.z-1.32)*0.296*camera.aspect-0.17)
+      constrain(actor.position,true)
+      constrain(dest,called)
+      refresh()
+    }
+    function constrain(v,manual=false) {
+      // Reservar a margem larga para o passeio espontâneo. No chamado a pata
+      // pode chegar ao ponto visível junto à borda da câmera.
+      v.z=clamp(v.z,manual?-2.55:-0.95,manual?lens.wide.z-2.5:0.98)
+      const half=(lens.wide.z-v.z)*Math.tan(THREE.MathUtils.degToRad(camera.fov*0.5))*camera.aspect
+      const side=v.z < -1.05 ? 1.12 : manual ? 2.3 : 1.4
+      const margin=Math.max(0.12,half-(manual?0.12:0.60))
+      v.x=clamp(clamp(v.x,lens.wide.x-margin,lens.wide.x+margin),-side,side)
+      return v
+    }
+    function chooseTarget(p,call) {
+      dest.copy(constrain(p,call))
+      called=call
+      destination=true
+      if(call) {
+        marker.position.set(dest.x,0.013,dest.z)
+        markerUntil=elapsed+Math.max(1.6,actor.position.distanceTo(dest)/1.45+0.72)
+        if(movement.matches) {
+          actor.position.copy(dest)
+          destination=false
+        }
+      }
+    }
+    function sync(pet) {
+      const code=pet.prop || pet.action
+      const key=[pet.actionKey ?? '',code ?? ''].join('/')
+      if(key===lastEvent) return
+      lastEvent=key
+      if(code==='chamar') {
+        chooseTarget(pendingPoint || new THREE.Vector3(0,0,0.86),true)
+        pendingPoint=null
+        reactUntil=0
+      }
+      if(code && code!=='chamar') {
+        destination=false
+        turn=-0.58
+        nextWander=elapsed+4.7
+      }
+      const next=propItems.has(code)?code:null
+      if(next!==itemCode) {
+        item?.dispose()
+        item=next?makeStageProp(next):null
+        if(item) (next==='pet_bolinha'?toyAnchor:actor).add(item.root)
+        itemCode=next
+      }
+      itemStart=elapsed
+      if(next==='pet_bolinha') {
+        const side=actor.position.x>0?-1:1
+        throwFrom.copy(actor.position)
+        throwFrom.x+=side*0.30
+        throwFrom.z+=0.59
+        constrain(throwFrom,true)
+        throwTo.copy(throwFrom)
+        throwTo.x+=side*1.22
+        throwTo.z+=0.28
+        constrain(throwTo,true)
+      }
+    }
+    function chaseBall(t,dt,reduced) {
+      const phase=reduced?0:Math.min(1,t/1.15)
+      toyAnchor.position.lerpVectors(throwFrom,throwTo,1-(1-phase)**2)
+      item.root.position.set(0,0.01,0)
+      const dx=toyAnchor.position.x-actor.position.x, dz=toyAnchor.position.z-actor.position.z
+      const gap=Math.hypot(dx,dz)
+      turn=Math.atan2(dx,dz)
+      const reach=dimensions.front*actor.scale.z+0.12
+      if(reduced || t<0.16 || gap<reach+0.035) return 'cheirar'
+      const step=Math.min(gap-reach,dt*1.18)
+      actor.position.x+=dx/gap*step
+      actor.position.z+=dz/gap*step
+      return 'correr'
+    }
+    function advance(dt,reduced) {
+      const {pet,playGame}=read()
+      if(fetchGame!==playGame) {
+        fetchGame=playGame
+        resize()
+        if(!playGame && fetchView) {fetchView.dispose();fetchView=null}
+        destination=false;markerUntil=0;nextWander=elapsed+3.0
+        actor.position.y=0
+      }
+      fetchView?.resetPose()
+      sync(pet)
+      if(playGame && !pet.action && !pet.prop) {
+        lookAt(null)
+        if(!fetchView) fetchView=makeFetchView(scene,model,actor)
+        playGame.step(dt,reduced)
+        const body=playGame.body
+        actor.position.set(body.x,body.y,body.z)
+        actor.rotation.y=body.yaw
+        contact.position.y=0.005-body.y/actor.scale.y
+        model.update(pet,body.action,playGame.time,playGame.paused?0:dt,reduced)
+        fetchView.paint(playGame,reduced)
+        marker.visible=false
+        return
+      }
+      if(fetchView) fetchView.root.visible=false
+      actor.position.y=0;contact.position.y=0.005
+      const state=acaoDe(pet)
+      const quiet=pet.sick || ['triste','faminto','imundo','sonolento'].includes(pet.mood)
+      let action=state
+      if(!pet.prop && (!pet.action || pet.action==='chamar')) {
+        if(reaction && elapsed<reactUntil) {
+          action=reaction
+        } else if((called || !quiet) && !reduced) {
+          if(!destination && elapsed>nextWander) {
+            const z=-0.79+Math.random()*1.50
+            chooseTarget(new THREE.Vector3((Math.random()-0.5)*2.55,0,z),false)
+          }
+          if(destination) {
+            const dx=dest.x-actor.position.x,dz=dest.z-actor.position.z
+            const gap=Math.hypot(dx,dz)
+            if(gap<0.034) {
+              destination=false
+              nextWander=elapsed+3.9+Math.random()*4
+              idlePose=called?'feliz':Math.random()<0.5?'cheirar':'sentar'
+              turn=called?0:-0.38
+              called=false
+              speed=0
+            } else {
+              turn=Math.atan2(dx,dz)
+              const pace=(called?1.72:0.67)*Math.min(1,0.3+gap*2)
+              speed=THREE.MathUtils.damp(speed,pace,6,dt)
+              const alignment=0.35+0.65*Math.max(0,Math.cos(turn-actor.rotation.y))
+              const step=Math.min(gap,speed*dt*alignment)
+              actor.position.x+=dx/gap*step
+              actor.position.z+=dz/gap*step
+              action=called?'correr':'andar'
+            }
+          } else if(!pet.action && state==='parado') action=idlePose
+        }
+      }
+      item?.animate(elapsed-itemStart,reduced,dimensions)
+      if(itemCode==='pet_bolinha') action=chaseBall(elapsed-itemStart,dt,reduced)
+      const diff=turn-actor.rotation.y
+      actor.rotation.y+=Math.atan2(Math.sin(diff),Math.cos(diff))*(reduced?1:1-Math.exp(-dt*7))
+      if(elapsed<reactUntil && elapsed<pointerUntil) lookAt(pointerTarget)
+      else if(called && destination) lookAt(dest)
+      else if(elapsed<markerUntil && (!pet.action || pet.action==='chamar')) lookAt(camera.position,0.75)
+      else if(elapsed<pointerUntil && !pet.action && !pet.prop) lookAt(pointerTarget,0.6)
+      else lookAt(null)
+      model.update(pet,action,elapsed,dt,reduced)
+      if(itemCode==='escovar' && item) {
+        const spine=model.root.getObjectByName('tronco')
+        if(spine) {
+          const stroke=reduced?0:Math.sin((elapsed-itemStart)*6)*0.09
+          spine.localToWorld(back.set(0.06,0.145,0.07+stroke))
+          actor.worldToLocal(back)
+          item.root.position.set(back.x,back.y-0.34,back.z)
+        }
+      }
+      marker.visible=elapsed<markerUntil
+      if(marker.visible) {
+        const pulse=reduced?0:(1+Math.sin(elapsed*6))*0.5
+        marker.scale.setScalar(1.05+pulse*0.42)
+        marker.material.opacity=0.85*Math.min(1,(markerUntil-elapsed)*4)
+      }
+    }
+    function tick(timestamp) {
+      frame=0
+      if(disposed || !visible || document.hidden) {previous=0;return}
+      if(touchScreen.matches && previous && timestamp-previous<30) {refresh();return}
+      try {
+        if(sizeDirty) {sizeDirty=false;resize()}
+        const dt=previous?Math.min(0.12,Math.max(0,(timestamp-previous)/1000)):1/60
+        previous=timestamp
+        elapsed+=dt
+        advance(dt,movement.matches)
+        const {closeCamera,playGame,pet}=read()
+        const cameraMoving=lens.track(!!closeCamera && !playGame,movement.matches,dt,pet.species)
+        renderer.render(scene,camera)
+        const game=read().playGame
+        if(cameraMoving || (!movement.matches && !game?.paused) || (game && !game.paused && game.phase!=='ready')
+          || marker.visible || elapsed<reactUntil) refresh()
+      } catch {fail()}
+    }
+    function refresh() {
+      if(readyToDraw && !frame && !disposed && visible && !document.hidden) frame=requestAnimationFrame(tick)
+    }
+    function pointRay(e) {
+      const box=canvas.getBoundingClientRect()
+      point.set((e.clientX-box.left)/box.width*2-1,1-(e.clientY-box.top)/box.height*2)
+      ray.setFromCamera(point,camera)
+    }
+    cleanups.push(bindBallAim(canvas,()=>{
+      const {playGame,arrastando,pet}=read()
+      return !arrastando && !pet.action && !pet.prop ? playGame : null
+    },(clientX,clientY)=>{
+      pointRay({clientX,clientY})
+      if(!ray.ray.intersectPlane(floor,hit) || hit.z < -4.5) return null
+      return {x:clamp(hit.x,-1.48,1.48),z:clamp(hit.z,-2,1.23)}
+    },refresh))
+    function react(action,duration,voice=true) {
+      destination=false
+      nextWander=elapsed+duration+1.8
+      turn=-0.22
+      reaction=read().pet.sick?'triste':action
+      reactUntil=elapsed+duration
+      if(voice) window.casalSound?.('pet',read().pet.species+':'+(read().pet.sick?'doente':'feliz'))
+      refresh()
+    }
+    function down(e) {
+      if(read().arrastando || !e.isPrimary || e.button!==0) return
+      pointRay(e)
+      const touch=ray.intersectObject(model.root,true)[0]
+      if(touch) {
+        gesture={id:e.pointerId,x:e.clientX,y:e.clientY,distance:0}
+        canvas.setPointerCapture?.(e.pointerId)
+        pointerTarget.copy(touch.point)
+        const h=actor.worldToLocal(touch.point).y/localHeight
+        const act=h>0.58?'cocar':h<0.31?'rolar':'feliz'
+        react(act,act==='rolar'?1.85:1.24)
+        pointerUntil=reactUntil
+        read().onPoke?.(act)
+      } else if(ray.ray.intersectPlane(floor,hit) && hit.z>=-4.5 && !pendingPoint) {
+        const requested=constrain(hit.clone(),true)
+        pendingPoint=requested
+        Promise.resolve(read().onCall?.()).then(ok=>{
+          if(!ok && pendingPoint===requested) pendingPoint=null
+        },()=>{if(pendingPoint===requested) pendingPoint=null})
+      }
+    }
+    function move(e) {
+      if(read().arrastando) return
+      if(!gesture) {
+        if(!model.setAttention || movement.matches || read().playGame || e.buttons || e.pointerType==='touch') return
+        pointRay(e)
+        inversePose.copy(actor.matrixWorld).invert()
+        touchRay.copy(ray.ray).applyMatrix4(inversePose)
+        if(touchRay.intersectBox(nearPet,attentionLocal)) {
+          pointerTarget.copy(attentionLocal).applyMatrix4(actor.matrixWorld)
+          pointerUntil=elapsed+0.8
+          refresh()
+        }
+        return
+      }
+      if(gesture.id!==e.pointerId) return
+      const gap=Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)
+      gesture.x=e.clientX
+      gesture.y=e.clientY
+      pointRay(e)
+      inversePose.copy(actor.matrixWorld).invert()
+      touchRay.copy(ray.ray).applyMatrix4(inversePose)
+      if(gap>55 || !touchRay.intersectBox(bounds,attentionLocal)) return
+      pointerTarget.copy(attentionLocal).applyMatrix4(actor.matrixWorld)
+      gesture.distance+=gap
+      if(gesture.distance<28) return
+      gesture.distance=0
+      const award=performance.now()-lastStroke>4000
+      react('carinho',1.05,award)
+      pointerUntil=reactUntil
+      if(award) {lastStroke=performance.now();read().onPoke?.('carinho')}
+    }
+    function up() {gesture=null}
+    function wake() {previous=0; refresh()}
+    function listen(on,event,handler) {
+      on.addEventListener(event,handler)
+      cleanups.push(()=>on.removeEventListener(event,handler))
+    }
+    listen(canvas,'pointerdown',down)
+    listen(canvas,'pointermove',move)
+    listen(canvas,'pointerup',up)
+    listen(canvas,'pointercancel',up)
+    listen(canvas,'lostpointercapture',up)
+    listen(document,'visibilitychange',wake)
+    listen(movement,'change',wake)
+    const observer=new ResizeObserver(()=>{sizeDirty=true;refresh()})
+    observer.observe(canvas)
+    cleanups.push(()=>observer.disconnect())
+    if('IntersectionObserver' in window) {
+      const visibility=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;wake()})
+      visibility.observe(canvas)
+      cleanups.push(()=>visibility.disconnect())
+    }
+    resize()
+    advance(0,movement.matches)
+    const species=read().pet.species
+    if(!warmedSpecies.has(species) && renderer.extensions.has('KHR_parallel_shader_compile')) {
+      await renderer.compileAsync(scene,camera)
+    }
+    if(disposed) return
+    readyToDraw=true
+    renderer.render(scene,camera)
+    warmedSpecies.add(species)
+    refresh()
+    return {refresh,dispose}
+  } catch(error) {
+    dispose()
+    throw error
+  }
+}

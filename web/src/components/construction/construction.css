@@ -1,0 +1,231 @@
+.construction-house {
+  --pine: #314f45;
+  --muted: #685e50;
+  --line: #d6cbb9;
+  --surface: #fffbf3;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.construction-stage, .construction-bench { min-width: 0; }
+.construction-mess { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.construction-room-head, .construction-header, .construction-label, .construction-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.construction-room-head { padding: 0 0 12px; }
+.construction-room-head h2 { font-size: 24px; line-height: 1.1; }
+.construction-room-head span, .construction-label span, .construction-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+.construction-room-head .construction-preview {
+  border: 1px dashed #947558;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: 750;
+}
+.construction-house .scene-frame {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #998a74;
+  border-radius: 13px;
+  box-shadow: 0 2px 6px #3a302319;
+}
+.construction-stage .room-tabs { padding-block: 12px; }
+.construction-house button { cursor: pointer; }
+.construction-house button:disabled { opacity: .55; cursor: default; }
+.construction-entry, .construction-save, .construction-cancel, .construction-undo,
+.construction-tools button, .construction-modes button, .construction-samples button {
+  font: inherit;
+  font-weight: 750;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+}
+.construction-entry, .construction-save, .construction-cancel {
+  border-radius: 9px;
+  padding: 9px 15px;
+  min-height: 44px;
+}
+.construction-entry, .construction-save { background: var(--pine); color: #fffdf3; }
+.construction-entry { display: inline-flex; align-items: center; gap: 7px; }
+.construction-editor {
+  min-inline-size: 0;
+  margin: 0;
+  padding: clamp(12px, 3vw, 21px);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  color: #333d34;
+  background: var(--surface);
+  box-shadow: 0 4px 16px #57432b0b;
+}
+.construction-header h2 { font-size: clamp(20px, 4.8vw, 25px); }
+.construction-undo { color: var(--pine); min-height: 44px; padding: 3px; background: none; font-size: 13px; }
+.construction-modes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+  margin: 3px 0 14px;
+}
+.construction-modes button {
+  background: none;
+  border-bottom: 3px solid transparent;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--muted);
+  border-radius: 0;
+  padding: 6px;
+}
+.construction-modes button[aria-pressed=true] { border-color: var(--pine); color: var(--pine); }
+.construction-label { margin: 12px 0 8px; }
+.construction-label, .construction-label h3 { font: 800 16px/1.3 'Nunito', sans-serif; }
+.construction-label span { font-weight: 550; white-space: nowrap; }
+.construction-samples {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(82px, 1fr);
+  overflow-x: auto;
+  gap: 6px;
+  padding: 3px 2px 7px;
+  scroll-snap-type: x proximity;
+}
+.construction-samples button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  scroll-snap-align: start;
+  background: #f7f1e5;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px 4px 6px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.construction-samples button[aria-pressed=true] { border-color: var(--pine); outline: 2px solid var(--pine); background: #e7ede2; }
+.construction-swatch {
+  position: relative;
+  height: 49px;
+  border: 1px solid #0002;
+  border-radius: 5px;
+  background-size: 108% auto;
+  box-shadow: inset 0 -3px 3px #0001;
+}
+.construction-samples button[aria-pressed=true] .construction-swatch::after {
+  content: '✓';
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  border-radius: 50%;
+  height: 18px;
+  width: 18px;
+  line-height: 18px;
+  background: var(--pine);
+  color: white;
+}
+.wall-sample { background-image: linear-gradient(109deg,#fff4, transparent 60%,#0001); background-size: cover; }
+.construction-house [data-finish="saibro"] { background-image: url('../../world/lotMaterialsAssets/saibro.webp'); }
+.construction-house [data-finish="seixo"] { background-image: url('../../world/lotMaterialsAssets/seixo.webp'); }
+.construction-house [data-finish="ladrilho"] { background-image: url('../../world/lotMaterialsAssets/ladrilho.webp'); }
+.construction-house [data-finish="madeira"] { background-image: url('../../world/lotMaterialsAssets/carvalho.webp'); }
+.construction-house [data-finish="ceramica"] { background-image: url('../../world/lotMaterialsAssets/granilite.webp'); }
+.construction-house [data-finish="grama"] { background-image: url('../../world/lotMaterialsAssets/gramado.webp'); }
+.construction-house [data-finish="pedra"] { background-image: url('../../world/lotMaterialsAssets/pedra.webp'); }
+.construction-house [data-finish="carpete"] { background-image: url('../../world/lotMaterialsAssets/linho.webp'); }
+.construction-house [data-finish="barro"] { background-image: url('../../world/lotMaterialsAssets/barro.webp'); }
+.construction-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.construction-tools button, .construction-cancel {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 7px;
+}
+.construction-tools button { min-height: 44px; font-size: 13px; }
+.construction-tools button[aria-pressed=true] { background: #e2eadf; color: var(--pine); border-color: var(--pine); }
+.construction-hint { margin: 8px 0; line-height: 1.4; }
+.construction-plan { border-top: 1px solid var(--line); margin-top: 12px; }
+.construction-plan summary { cursor: pointer; padding: 12px 0; color: var(--pine); font-size: 14px; font-weight: 750; }
+.construction-plan summary span { float: right; font-size: 12px; color: var(--muted); }
+.construction-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  max-width: 460px;
+  margin: 0 auto 12px;
+  outline: 2px solid #786b58;
+  touch-action: none;
+  user-select: none;
+}
+.construction-grid button {
+  padding: 0;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 .6px #423c3470;
+  background-size: 200% 200%;
+}
+.construction-grid [data-finish="ladrilho"] { background-size: 100% 100%; }
+.construction-grid button:focus-visible { outline: 3px solid #173d46; outline-offset: -3px; }
+.construction-map { position: relative; max-width: 460px; margin: 0 auto 12px; }
+.construction-map .construction-grid { margin: 0; }
+.construction-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.construction-parts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; padding: 2px; }
+.construction-parts button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+  background: #f7f1e5;
+  font: 750 13px/1.4 'Nunito',sans-serif;
+}
+.construction-parts button[aria-pressed=true] { outline: 2px solid var(--pine); background: #e7ede2; }
+.partition-sample {
+  width: 32px; height: 36px; display: block; margin: 4px auto 6px;
+  border: 2px solid #9c836b; border-bottom-width: 4px;
+  border-radius: 2px;
+  background: #ddd0b9 url('../../world/lotMaterialsAssets/reboco.webp') center/cover;
+}
+.part-door { width: 24px; background: radial-gradient(circle at 82% 53%, #554634 1.5px,transparent 2px), url('../../world/lotMaterialsAssets/carvalho.webp') center/cover; }
+.part-window { height: 26px; margin-block: 9px 11px; background: linear-gradient(90deg,transparent 46%,#e7d7b7 47% 54%,transparent 55%),linear-gradient(135deg,#a4b9b8,#d6ebeb 52%,#acbdbb); }
+.part-erase { width: 24px; height: 18px; margin-block: 14px 14px; transform: rotate(-32deg); border-radius: 4px; background: linear-gradient(90deg,#a3afa2 46%,#e7d3be 47%); }
+@media (max-width: 360px) {
+  .construction-modes button { padding-inline: 2px; font-size: 12px; }
+}
+.construction-actions { padding-top: 12px; border-top: 1px solid var(--line); }
+.construction-actions button { font-size: 14px; }
+.construction-save { flex: 1; }
+.construction-house :is(button,summary,select,a):focus-visible {
+  outline: 3px solid #205a64;
+  outline-offset: 2px;
+  scroll-margin-block: 8px calc(var(--tabbar) + var(--safe-bottom) + 14px);
+}
+.construction-house .construction-grid button:focus-visible { outline-offset: -3px; }
+.construction-key-hint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.app-main:has(.construction-house) { scroll-padding-bottom: calc(var(--tabbar) + var(--safe-bottom) + 12px); }
+@media (min-width: 830px) {
+  .construction-layout.in-edit { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); align-items: start; gap: 18px; }
+}
+@media (max-width: 550px) {
+  .construction-house .in-edit .world-house:not(.expanded) .world-viewport { height: clamp(200px, 33svh, 320px); }
+  .construction-house .in-edit .lot-holder { min-height: 200px; height: 32svh; }
+  .construction-editor { margin-inline: -6px; }
+}
+.room-designs { margin-block: .75rem; border-block: 1px solid var(--line, #d8cbbb); padding-block: .35rem; min-width: 0; }
+.room-designs summary { cursor: pointer; font-weight: 700; padding: .65rem .2rem; }
+.room-designs form, .room-designs li > div, .room-design-compare { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.room-designs form .field { flex: 1 1 10rem; min-width: 0; margin: 0; }
+.room-designs input { width: 100%; min-width: 0; }
+.room-designs ul { padding: 0; list-style: none; }
+.room-designs li { padding-block: .55rem; }
+.room-designs li strong, .room-designs li span, .room-design-compare strong { overflow-wrap: anywhere; }
+.room-designs li strong, .room-designs li span { display: block; flex-basis: 100%; margin-bottom: .25rem; }
+.room-designs :is(button, input), .room-design-compare button { min-height: 44px; }
+.room-design-compare { padding: .5rem 0; }

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from . import catalog, economy, settings_store
+from . import catalog, economy, pet_care, settings_store
 from .clock import parse_day
 from .config import (
     COUPLE_START_DATE,
@@ -143,10 +143,8 @@ def _ensure_quiz(db: Session) -> None:
 
 
 def _ensure_pet(db: Session) -> None:
-    if db.query(Pet).first() is None:
-        # nasce sem especie: a primeira tela do pet pede pra voces dois escolherem
-        db.add(Pet(id=1, name="", species="", appearance_config={}))
-        db.flush()
+    if db.query(Pet.id).first() is None:
+        pet_care.initialize_empty_household(db)
 
 
 def _ensure_starter_room(db: Session) -> None:

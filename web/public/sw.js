@@ -14,7 +14,8 @@
 // v9 acrescentou prazo máximo de rede em dados móveis. v10 renova a casca para
 // entregar chat com vídeo, cidade viva e as novas gravações dos bichinhos. v11
 // corrige o quadro animado da cidade e a abertura inicial da tela do bichinho.
-const CACHE = 'casal-v12'
+// v13 contém o catálogo 3D, retratos e cenários usados sob demanda pelo jogo.
+const CACHE = 'casal-v13'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs) {
@@ -66,6 +67,24 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/ws')) return
   if (url.pathname.startsWith('/media')) return
+  if (event.request.headers.has('range')) return
+
+  // Os arquivos de arte têm nomes estáveis dentro de uma edição do jogo.
+  // Só o cache desta versão pode atendê-los. Ao trocar de edição o catálogo
+  // muda junto e o telefone baixa apenas as peças que voltar a ver.
+  if (/^\/(modelos|cenarios|sons|fonts)\//.test(url.pathname) && !url.search) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE).catch(() => null)
+      const hit = cache && await cache.match(event.request)
+      if (hit) return hit
+      const response = await fetchWithTimeout(event.request, 15000)
+      if (cache && response.status === 200 && !response.headers.get('Content-Type')?.includes('text/html')) {
+        event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}))
+      }
+      return response
+    })())
+    return
+  }
 
   if (event.request.mode === 'navigate') {
     // `cache: 'reload'` pula o cache HTTP do proprio navegador.
@@ -85,7 +104,7 @@ self.addEventListener('fetch', (event) => {
           if (res.status >= 500) return cachedShell()
           if (res.ok) {
             const copia = res.clone()
-            caches.open(CACHE).then((c) => c.put('/index.html', copia))
+            event.waitUntil(caches.open(CACHE).then((c) => c.put('/index.html', copia)).catch(() => {}))
           }
           return res
         })
@@ -119,10 +138,11 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(fetchWithTimeout(new Request(event.request.url, {
     cache: 'reload',
     credentials: 'same-origin',
-  }), 9000).then((res) => {
-    if (res.ok && url.origin === self.location.origin) {
+  }), 9000).then(async (res) => {
+    if (!res.ok) return (await caches.match(event.request)) || res
+    if (res.status === 200 && !url.search) {
       const copy = res.clone()
-      caches.open(CACHE).then((c) => c.put(event.request, copy))
+      event.waitUntil(caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {}))
     }
     return res
   }).catch(async () => (await caches.match(event.request)) || Response.error()))

@@ -21,6 +21,7 @@ import math
 import random
 from datetime import datetime, timedelta
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from . import catalog
@@ -91,6 +92,20 @@ def care_blocked(pet: Pet, action: str) -> str | None:
 
 
 # ------------------------------------------------------------------ especie
+def initialize_empty_household(db: Session) -> list[Pet]:
+    """Dois primeiros acessos devem encontrar a mesma linha à espera de espécie."""
+    if db.get_bind().dialect.name == "postgresql":
+        # FOR UPDATE não trava uma tabela vazia. Releia depois de obter a vez.
+        db.execute(text("LOCK TABLE pet IN SHARE ROW EXCLUSIVE MODE"))
+    residents = db.query(Pet).order_by(Pet.id).all()
+    if residents:
+        return residents
+    first = Pet(name="", species="", appearance_config={})
+    db.add(first)
+    db.flush()
+    return [first]
+
+
 def all_pets(db: Session) -> list[Pet]:
     """Todos os bichinhos ja escolhidos, em ordem de adocao."""
     return [p for p in db.query(Pet).order_by(Pet.id).all() if p.species]

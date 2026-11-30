@@ -1,10 +1,13 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import false, update
 from sqlalchemy.orm import Session
 
 from .. import catalog, economy, missions, push
 from ..db import get_db
-from ..models import InventoryItem, ShopItem, User
+from ..models import InventoryItem, ShopItem, User, WalletTransaction
 from ..realtime import publish
 from ..schemas import moment_iso
 from ..security import current_user, partner_of
@@ -24,6 +27,10 @@ class BuyIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=20)
 
 
+class PurchaseIn(BuyIn):
+    request_id: UUID | None = None
+
+
 def owner_id_for(category: str, user: User) -> int | None:
     return None if category in COUPLE_CATEGORIES else user.id
 
@@ -39,6 +46,20 @@ def owned_map(db: Session, user: User) -> dict[int, int]:
     for row in rows:
         result[row.item_id] = result.get(row.item_id, 0) + row.quantity
     return result
+
+
+def _item_for_purchase(db: Session, code: str) -> ShopItem | None:
+    # A linha de catálogo existe mesmo na primeira compra, quando ainda não há
+    # estoque para travar. Dois perfis podem estar comprando para a mesma casa.
+    if db.get_bind().dialect.name == "sqlite":
+        db.rollback()  # a autenticação só leu o usuário
+        db.execute(update(ShopItem).where(false()).values(active=ShopItem.active))
+    return db.query(ShopItem).filter_by(code=code).with_for_update().one_or_none()
+
+
+def _stock(db: Session, user: User, item: ShopItem):
+    owner = owner_id_for(item.category, user)
+    return db.query(InventoryItem).filter_by(item_id=item.id, user_id=owner).order_by(InventoryItem.id)
 
 
 def is_repeatable(item: ShopItem) -> bool:
@@ -143,23 +164,22 @@ def inventory(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 
 @router.post("/buy")
-def buy(payload: BuyIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    item = db.query(ShopItem).filter(ShopItem.code == payload.code).first()
+def buy(payload: PurchaseIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    item = _item_for_purchase(db, payload.code)
     if item is None or not item.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse item não está à venda")
 
     owner = owner_id_for(item.category, user)
-    existing = (
-        db.query(InventoryItem)
-        .filter(InventoryItem.item_id == item.id)
-        .filter(
-            InventoryItem.user_id.is_(None) if owner is None else InventoryItem.user_id == owner
-        )
-        .first()
-    )
+    existing = _stock(db, user, item).with_for_update().first()
 
     repeatable = is_repeatable(item)
     quantity = payload.quantity if repeatable else 1
+    receipt = f"shop:{user.id}:{item.code}:{quantity}:{payload.request_id.hex}" if payload.request_id else None
+    if receipt:
+        paid = db.query(WalletTransaction).filter_by(dedupe_key=receipt).one_or_none()
+        if paid:
+            return {"ok": True, "spent": paid.amount, "balance": economy.balance(db, user.id),
+                    "code": item.code, "quantity": quantity}
     if not repeatable and existing is not None:
         # comprar de novo um desbloqueio seria só perder moeda
         raise HTTPException(status.HTTP_409_CONFLICT, f"{item.name} já é de vocês.")
@@ -173,6 +193,7 @@ def buy(payload: BuyIn, user: User = Depends(current_user), db: Session = Depend
         "purchase",
         reference=item.code,
         note=f"{item.name}{f' x{quantity}' if quantity > 1 else ''}",
+        dedupe_key=receipt,
     )
 
     if existing is None:
@@ -196,7 +217,7 @@ def buy(payload: BuyIn, user: User = Depends(current_user), db: Session = Depend
     new_balance = economy.balance(db, user.id)
     publish("wallet", {"balance": new_balance}, to_user=user.id)
     publish("inventory", {"code": item.code, "category": item.category})
-    return {"ok": True, "spent": total, "balance": new_balance, "code": item.code}
+    return {"ok": True, "spent": total, "balance": new_balance, "code": item.code, "quantity": quantity}
 
 
 def take_from_inventory(db: Session, user: User, item: ShopItem, quantity: int = 1) -> int:
@@ -209,45 +230,36 @@ def take_from_inventory(db: Session, user: User, item: ShopItem, quantity: int =
     if not item.consumable:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Esse item não se gasta")
 
-    owner = owner_id_for(item.category, user)
-    row = (
-        db.query(InventoryItem)
-        .filter(InventoryItem.item_id == item.id)
-        .filter(
-            InventoryItem.user_id.is_(None) if owner is None else InventoryItem.user_id == owner
-        )
-        .first()
-    )
-    if row is None or row.quantity < quantity:
+    rows = _stock(db, user, item).with_for_update().all()
+    available = sum(row.quantity for row in rows)
+    if available < quantity:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, f"Vocês não têm {item.name} suficiente."
         )
 
-    row.quantity -= quantity
-    remaining = row.quantity
-    if row.quantity <= 0:
-        db.delete(row)
+    # Bancos anteriores podem ter duas linhas do casal para o mesmo item:
+    # a restrição de unicidade aceita múltiplos proprietários NULL.
+    needed = quantity
+    for row in rows:
+        used = min(needed, row.quantity)
+        row.quantity -= used
+        needed -= used
+        if row.quantity == 0:
+            db.delete(row)
+        if needed == 0:
+            break
     db.flush()
-    return max(0, remaining)
+    return available - quantity
 
 
 def owns(db: Session, user: User, item: ShopItem) -> int:
     """Quantas unidades ESTE usuario pode usar (dele + do casal)."""
-    owner = owner_id_for(item.category, user)
-    row = (
-        db.query(InventoryItem)
-        .filter(InventoryItem.item_id == item.id)
-        .filter(
-            InventoryItem.user_id.is_(None) if owner is None else InventoryItem.user_id == owner
-        )
-        .first()
-    )
-    return row.quantity if row else 0
+    return sum(row.quantity for row in _stock(db, user, item))
 
 
 @router.post("/consume")
 def consume(payload: BuyIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    item = db.query(ShopItem).filter(ShopItem.code == payload.code).first()
+    item = _item_for_purchase(db, payload.code)
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Item não encontrado")
 

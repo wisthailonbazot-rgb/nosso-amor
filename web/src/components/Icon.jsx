@@ -13,6 +13,7 @@ const STROKE = {
 }
 
 const PATHS = {
+  inspect: <><circle cx="10" cy="10" r="6.2"/><path d="m14.7 14.7 5.7 5.7M7.5 10h5m-2.5-2.5v5"/></>,
   home: <path d="M3.5 11 12 3.5 20.5 11V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6h-4A1.5 1.5 0 0 1 3.5 19z" />,
   map: (
     <>

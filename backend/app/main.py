@@ -15,6 +15,7 @@ from .db import Base, SessionLocal, engine, get_db
 from .models import User
 from .realtime import hub
 from .routers import auth as auth_router
+from .routers import house_designs, pet_recreation, pet_routines
 from .routers import (
     avatar, chat, couple, cozinha, cycle, games, house, pet, push_routes, shop, tasks, wallet,
 )
@@ -101,7 +102,9 @@ async def security_headers(request: Request, call_next):
     # pra sempre e seguro: versao nova e outro nome, nunca o mesmo.
     caminho = request.url.path
     if caminho.startswith("/assets/"):
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if response.status_code < 400 else "no-store"
+        )
     elif caminho.startswith("/api") or caminho.startswith("/media"):
         pass  # a API ja decide sozinha; midia tem token na URL
     elif not caminho.endswith("sw.js"):
@@ -113,6 +116,9 @@ async def security_headers(request: Request, call_next):
 for module in (auth_router, push_routes, wallet, tasks, shop, avatar, cycle, chat, couple, pet, house, games, cozinha):
     app.include_router(module.router)
 app.include_router(push_routes.avisos)
+app.include_router(pet_routines.router)
+app.include_router(pet_recreation.router)
+app.include_router(house_designs.router)
 
 
 @app.on_event("startup")
@@ -120,7 +126,7 @@ def startup() -> None:
     Base.metadata.create_all(bind=engine)
     applied = migrations.run(engine)
     if applied:
-        print(f"[migracao] colunas adicionadas: {', '.join(applied)}")
+        print(f"[migracao] ajustes aplicados: {', '.join(applied)}")
 
     os.makedirs(STORAGE_DIR, exist_ok=True)
 
@@ -212,6 +218,7 @@ TIPOS = {
     ".mp4": "video/mp4",
     ".mov": "video/quicktime",
     ".webp": "image/webp",
+    ".glb": "model/gltf-binary",
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -252,4 +259,6 @@ if os.path.isdir(STATIC_DIR):
         candidate = os.path.normpath(os.path.join(STATIC_DIR, full_path))
         if full_path and candidate.startswith(STATIC_DIR) and os.path.isfile(candidate):
             return FileResponse(candidate, media_type=_tipo_do_arquivo(candidate))
+        if full_path.startswith(("modelos/", "cenarios/", "sons/", "fonts/")):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo do jogo não encontrado.")
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))

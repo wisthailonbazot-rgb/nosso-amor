@@ -160,6 +160,154 @@ class HouseConcurrencyTest(unittest.TestCase):
     def test_same_revision(self):
         self.competing_saves(("a", "a"), [200, 409])
 
+    def test_legacy_layout_and_clients(self):
+        old_grid = {"floor": "padrao", "wall": "padrao", "items": []}
+        tile = {"col": 1, "row": 2, "material": "saibro"}
+        with self.sessions.begin() as db:
+            room_id = db.query(Room).filter_by(code="a").one().id
+            db.add(RoomLayout(room_id=room_id, grid_data=old_grid, revision=7))
+        with TestClient(self.app) as client:
+            def read(profile):
+                res = client.get("/api/house", headers=self.headers[profile])
+                res.raise_for_status()
+                return next(r for r in res.json()["rooms"] if r["code"] == "a")
+
+            def save(profile, revision, **fields):
+                res = client.put("/api/house/room/a/layout", headers=self.headers[profile],
+                                 json={"revision": revision, "items": [], **fields})
+                res.raise_for_status()
+                return res.json()["room"]
+
+            self.assertEqual(read(0)["tiles"], [])
+            self.assertEqual(read(0)["partitions"], [])
+            self.assertEqual(read(1)["revision"], 7)
+            with self.sessions() as db:
+                self.assertEqual(db.query(RoomLayout).filter_by(room_id=room_id).one().grid_data, old_grid)
+            self.assertEqual(save(0, 7, tiles=[tile])["tiles"], [tile])
+            self.assertEqual(read(1)["tiles"], [tile])
+            self.assertEqual(save(1, 8, floor="grama")["tiles"], [tile])
+            self.assertEqual(read(0)["floor"], "grama")
+            self.assertEqual(save(0, 9, tiles=[])["tiles"], [])
+            self.assertEqual(read(1)["tiles"], [])
+
+    def test_paving_payload_limits_and_permissions(self):
+        tile = {"col": 0, "row": 0, "material": "seixo"}
+        cases = [
+            ([tile, tile], 400), ([{**tile, "col": 10}], 400),
+            ([{**tile, "row": -1}], 422), ([{**tile, "col": 0.5}], 422),
+            ([{**tile, "col": True}], 422), ([tile] * 257, 422), (None, 422),
+            ([{**tile, "material": "inventado"}], 403), ([{**tile, "material": "madeira"}], 403),
+        ]
+        with TestClient(self.app) as client:
+            for tiles, expected in cases:
+                with self.subTest(tiles=str(tiles)[:110]):
+                    res = client.put("/api/house/room/a/layout", headers=self.headers[0],
+                                     json={"revision": 1, "tiles": tiles})
+                    self.assertEqual(res.status_code, expected, res.text)
+            res = client.get("/api/house", headers=self.headers[0]).json()
+            self.assertNotIn("madeira", res["tile_materials"])
+            self.assertEqual(res["rooms"][0]["revision"], 1)
+            self.assertEqual(res["rooms"][0]["tiles"], [])
+
+    def test_concurrent_tile_edits(self):
+        requests = [
+            ("PUT", "/api/house/room/a/layout", {"revision": 1, "tiles": [
+                {"col": index, "row": 0, "material": material}]})
+            for index, material in enumerate(("saibro", "ladrilho"))
+        ]
+        responses = self.race(requests)
+        self.assertCountEqual([r.status_code for r in responses], [200, 409])
+        winner = next(i for i, r in enumerate(responses) if r.status_code == 200)
+        winning = responses[winner].json()["room"]
+        self.assertEqual(winning["tiles"], requests[winner][2]["tiles"])
+        with TestClient(self.app) as client:
+            for headers in self.headers:
+                rooms = client.get("/api/house", headers=headers).json()["rooms"]
+                self.assertEqual(rooms[0]["tiles"], winning["tiles"])
+                self.assertEqual(rooms[0]["revision"], 2)
+
+    def test_initial_room_access_and_partition_roundtrip(self):
+        with self.sessions.begin() as db:
+            room = db.query(Room).filter_by(code="a").one()
+            room.code, room.plan_x, room.plan_y, room.height = "sala", 8, 18, 8
+            yard = db.query(Room).filter_by(code="b").one()
+            yard.code, yard.outdoor = "quintal", True
+        line = [{"axis":"v", "row":r, "col":5, "kind":"wall"} for r in range(8)]
+        with TestClient(self.app) as client:
+            def save(revision, **fields):
+                return client.put("/api/house/room/sala/layout", headers=self.headers[0],
+                                  json={"revision":revision, **fields})
+
+            for kind in ("wall", "window"):
+                sealed = save(1, partitions=[{**edge, "kind":kind, "height":"half"} for edge in line])
+                self.assertEqual(sealed.status_code, 400, sealed.text)
+                self.assertIn("coluna 6, linha 1 ficaria sem acesso", sealed.json()["detail"])
+            opened = [*line[:5], {**line[5],"kind":"door"}, {**line[6],"kind":"window","height":"half"}, line[7]]
+            tile = {"col":1, "row":2, "material":"seixo"}
+            accepted = save(1, partitions=opened, tiles=[tile])
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            self.assertEqual(accepted.json()["room"]["partitions"], opened)
+            self.assertEqual(save(1, partitions=[]).status_code, 409)
+            legacy = save(2, floor="grama")
+            self.assertEqual(legacy.json()["room"]["partitions"], opened)
+            shared = client.get("/api/house", headers=self.headers[1]).json()["rooms"][0]
+            self.assertEqual(shared["partitions"], opened)
+            self.assertEqual(shared["tiles"], [tile])
+            cleared = save(3, partitions=[])
+            self.assertEqual(cleared.json()["room"]["partitions"], [])
+            self.assertEqual(cleared.json()["room"]["tiles"], [tile])
+
+    def test_invalid_partitions_and_existing_furniture(self):
+        with self.sessions.begin() as db:
+            db.query(ShopItem).filter_by(code="cadeira").one().item_metadata = {"shape":"cadeira","width":2}
+            db.query(Room).filter_by(code="b").one().outdoor = True
+        wall = {"col":1,"row":0,"axis":"v","kind":"wall"}
+        chair = {"col":0,"row":0,"code":"cadeira"}
+        with TestClient(self.app) as client:
+            def save(revision=1, room="a", **fields):
+                return client.put(f"/api/house/room/{room}/layout", headers=self.headers[0],
+                                  json={"revision":revision, **fields})
+
+            cases = [([wall,wall],400), ([{**wall,"col":0}],400), ([{**wall,"axis":"h"}],400),
+                     ([{**wall,"col":10}],400), ([{**wall,"row":10}],400),
+                     ([{**wall,"axis":"x"}],422), ([{**wall,"kind":"erase"}],422),
+                     ([{**wall,"height":"tall"}],422), ([wall]*513,422), (None,422)]
+            for parts, code in cases:
+                self.assertEqual(save(partitions=parts).status_code, code)
+            self.assertEqual(save(room="b", partitions=[wall]).status_code, 400)
+            for kind in ("wall","door","window"):
+                cut = save(items=[chair], partitions=[{**wall,"kind":kind}])
+                self.assertIn("corta um móvel", cut.json()["detail"])
+            self.assertEqual(save(partitions=[wall]).status_code, 200)
+            # Cliente antigo move o objeto sem saber das arestas.
+            self.assertEqual(save(2, items=[chair]).status_code, 400)
+            enclosure = [{"col":x,"row":1,"axis":"h","kind":"wall"} for x in (0,1)]
+            enclosure.append({**wall,"col":2})
+            sealed = save(2, items=[chair], partitions=enclosure)
+            self.assertIn("móvel na coluna 1, linha 1 ficaria sem acesso", sealed.json()["detail"])
+
+    def test_two_rooms_cannot_trap_each_other_behind_a_shared_door(self):
+        with self.sessions.begin() as db:
+            sala = db.query(Room).filter_by(code="a").one()
+            quarto = db.query(Room).filter_by(code="b").one()
+            sala.code, sala.plan_x, sala.plan_y, sala.height = "sala", 8, 18, 8
+            quarto.code, quarto.plan_x, quarto.plan_y, quarto.height = "quarto", 18, 18, 8
+            db.add(Room(code="quintal", name="Quintal", unlocked=True, outdoor=True))
+        alcove = [{"axis":"h","col":0,"row":y,"kind":"wall"} for y in (3,4)]
+        alcove.append({"axis":"v","col":1,"row":3,"kind":"wall"})
+        wall = [{"axis":"v","col":8,"row":y,"kind":"wall"} for y in range(8)]
+        with TestClient(self.app) as client:
+            def save(code, parts, profile):
+                return client.put(f"/api/house/room/{code}/layout", headers=self.headers[profile],
+                                  json={"revision":1,"partitions":parts})
+
+            self.assertEqual(save("quarto",alcove,0).status_code, 200)
+            blocked = save("sala",wall,1)
+            self.assertEqual(blocked.status_code, 400, blocked.text)
+            self.assertIn("sem caminho até o quintal", blocked.json()["detail"])
+            wall[2]["kind"] = "door"
+            self.assertEqual(save("sala",wall,1).status_code, 200)
+
     def test_one_unit_two_rooms(self):
         self.competing_saves(("a", "b"), [200, 403])
 

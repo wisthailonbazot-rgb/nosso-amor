@@ -46,7 +46,7 @@ def _move(
     if amount <= 0:
         raise ValueError("amount tem que ser positivo; quem decide o sinal e o direction")
 
-    wallet = db.get(Wallet, user_id)
+    wallet = db.get(Wallet, user_id, with_for_update=True, populate_existing=True)
     if wallet is None:
         wallet = Wallet(user_id=user_id, balance=0)
         db.add(wallet)

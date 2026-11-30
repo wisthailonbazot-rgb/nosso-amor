@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { FURNITURE_SIZES } from '../render/furnitureSizes'
 
 import { Painter } from '../render/pixel'
 import { drawItem } from '../render/furniture'
@@ -16,6 +17,12 @@ import { drawPet } from '../render/PetCanvas'
  */
 export default function ItemPreview({ item, avatarConfig, scale = 2 }) {
   const ref = useRef(null)
+  const [missing,setMissing]=useState('')
+  const shape=item.metadata?.shape
+  const species=item.category==='pet' && item.subcategory==='especie' && item.metadata?.species
+  const preview=item.category==='house' && Object.hasOwn(FURNITURE_SIZES,shape)
+    ? '/modelos/previas/'+shape+'.webp' : species ? '/modelos/animais-retratos/'+species+'.webp' : ''
+  const showImage=!!preview && preview!==missing
 
   useEffect(() => {
     const canvas = ref.current
@@ -109,7 +116,9 @@ export default function ItemPreview({ item, avatarConfig, scale = 2 }) {
     painter.resize(32, 32)
     painter.clear()
     drawPetIcon(painter, item.code, item.subcategory)
-  }, [item, avatarConfig])
+  }, [item, avatarConfig, showImage])
+
+  if(showImage)return <img className="item-model-preview" src={preview} alt="" loading="lazy" decoding="async" onError={()=>setMissing(preview)}/>
 
   return <canvas ref={ref} style={{ transform: `scale(${scale})`, transformOrigin: 'center' }} />
 }

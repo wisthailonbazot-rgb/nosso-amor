@@ -347,10 +347,9 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
   mestre.gain.value = receita.volume * h.volume * volume
   mestre.connect(saida)
 
-  let quando = ctx.currentTime + 0.01
+  const agendamentos = []
   for (const silaba of receita.silabas) {
     const dur = silaba.dur * h.tempo
-    const fim = quando + dur
 
     // ---------------------------------------------------------- os formantes
     //
@@ -374,12 +373,8 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
       filtros.push(f)
     }
     const boca = receita.boca || {}
-    if (filtros[0] && boca.f1) {
-      aplicar(filtros[0].frequency, curvaFormante(receita.formantes[0][0], boca.f1), quando, dur)
-    }
-    if (filtros[1] && boca.f2) {
-      aplicar(filtros[1].frequency, curvaFormante(receita.formantes[1][0], boca.f2), quando, dur)
-    }
+    const f1 = filtros[0] && boca.f1 && curvaFormante(receita.formantes[0][0], boca.f1)
+    const f2 = filtros[1] && boca.f2 && curvaFormante(receita.formantes[1][0], boca.f2)
 
     // ------------------------------------------------------------ rugosidade
     //
@@ -399,21 +394,18 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
       const prof = ctx.createGain()
       prof.gain.value = aspera / 2
       lfoRug.connect(prof).connect(rugoso.gain)
-      lfoRug.start(quando)
-      lfoRug.stop(fim + 0.05)
     }
 
     // ------------------------------------------------------------- envelope
     const env = ctx.createGain()
     env.gain.value = 0.0001
-    aplicar(env.gain, curvaEnvelope(silaba.env, silaba.forca), quando, dur)
+    const envelope = curvaEnvelope(silaba.env, silaba.forca)
     env.connect(rugoso)
 
     // -------------------------------------------------------- fonte harmônica
     const osc = ctx.createOscillator()
     osc.type = receita.onda
     const curva = curvaDeAltura(silaba.f0, h.tom, receita.jitter, dur)
-    aplicar(osc.frequency, curva, quando, dur)
 
     // O vibrato é somado NA frequência: conexão em AudioParam soma ao valor da
     // automação, então ele conviver com a curva de altura não é conflito — é o
@@ -427,8 +419,6 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
       const prof = ctx.createGain()
       prof.gain.value = emT(silaba.f0, 0.5) * h.tom * receita.vibrato.prof
       lfoVib.connect(prof).connect(osc.frequency)
-      lfoVib.start(quando)
-      lfoVib.stop(fim + 0.05)
     }
 
     const gOsc = ctx.createGain()
@@ -451,18 +441,37 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
       const gRuido = ctx.createGain()
       gRuido.gain.value = qtdRuido * 0.5
       ruido.connect(corta).connect(gRuido).connect(env)
-      ruido.start(quando)
-      ruido.stop(fim + 0.03)
     }
 
     if (aoTerminar && silaba === receita.silabas[receita.silabas.length - 1]) osc.onended = aoTerminar
-    osc.start(quando)
-    osc.stop(fim + 0.03)
-
-    // A pausa entre sílabas é proporcional: latido tem pausa curta, grunhido de
-    // capivara tem pausa longa, e as duas saem da mesma conta.
-    quando = fim + dur * 0.55
+    agendamentos.push(quando => {
+      const fim = quando + dur
+      if (f1) aplicar(filtros[0].frequency, f1, quando, dur)
+      if (f2) aplicar(filtros[1].frequency, f2, quando, dur)
+      aplicar(env.gain, envelope, quando, dur)
+      aplicar(osc.frequency, curva, quando, dur)
+      lfoRug?.start(quando)
+      lfoRug?.stop(fim + 0.05)
+      lfoVib?.start(quando)
+      lfoVib?.stop(fim + 0.05)
+      ruido?.start(quando)
+      ruido?.stop(fim + 0.03)
+      osc.start(quando)
+      osc.stop(fim + 0.03)
+      return fim + dur * 0.55
+    })
   }
+  // O relógio de áudio avança enquanto a página prepara filtros e ruído.
+  // Tome a origem comum das sílabas só depois de o grafo inteiro estar pronto.
+  function iniciar() {
+    if (ctx.state !== 'running') { aoTerminar?.(); return }
+    let quando = ctx.currentTime + 0.01
+    for (const agendar of agendamentos) quando = agendar(quando)
+  }
+  // O Firefox atualiza currentTime na thread principal entre tarefas. Após
+  // uma montagem longa, a próxima tarefa recebe o tempo do render corrente.
+  if (typeof ctx.startRendering === 'function') iniciar()
+  else setTimeout(iniciar, 0)
 }
 
 /** O nome do som daquela espécie, pra tela poder dizer o que aconteceu. */

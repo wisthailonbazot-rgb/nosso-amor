@@ -359,7 +359,7 @@ export const SHAPES = {
     k.box(0.34, face, k.W - 0.68, 0.05, 0.64, 0.22, '#241d33')
     k.box(0.38, face - 0.01, k.W - 0.76, 0.05, 0.67, 0.16, '#8d7ab5')
 
-    const on = Math.sin((t || 0) / 700) > 0
+    const on = item.powered ?? Math.sin((t || 0) / 700) > 0
     k.box(k.W - 0.4, face, 0.08, 0.05, 0.9, 0.05, on ? '#7fd6b0' : '#3f6a5a')
   },
 
@@ -451,7 +451,8 @@ export const SHAPES = {
     const k = tools(p, item, origin)
     k.box(k.W / 2 - 0.22, k.D / 2 - 0.22, 0.44, 0.44, 0, 0.1, '#5f4028') // base
     k.box(k.W / 2 - 0.07, k.D / 2 - 0.07, 0.14, 0.14, 0.1, 1.2, WOOD) // haste
-    k.box(k.W / 2 - 0.3, k.D / 2 - 0.3, 0.6, 0.6, 1.3, 0.42, '#ffe0a3') // cúpula
+    k.box(k.W / 2 - 0.3, k.D / 2 - 0.3, 0.6, 0.6, 1.3, 0.42, item.powered === false ? '#c3af8f' : '#ffe0a3')
+    if (item.powered === false) return
     // o brilho do abajur, desenhado como halo transparente
     const [sx, sy] = k.screen(k.W / 2, k.D / 2, 1.55)
     const pulse = 26 + Math.sin((t || 0) / 800) * 3
@@ -482,6 +483,7 @@ export const SHAPES = {
       k.box(lx, ly, 0.14, 0.14, 0.1, h, '#fdf4ea')
       k.box(lx + 0.01, ly + 0.01, 0.12, 0.12, 0.1 + h, 0.02, '#e6dccb') // cera derretida
       k.box(lx + 0.05, ly + 0.05, 0.04, 0.04, 0.12 + h, 0.05, '#6b5b4a') // pavio
+      if (item.powered === false) return
       // a chama treme: dois blocos, um dentro do outro
       const alto = 0.09 + (Math.sin((t || 0) / 170 + i * 2) > 0 ? 0.03 : 0)
       k.box(lx + 0.035, ly + 0.035, 0.07, 0.07, 0.15 + h, alto, '#ffb347')
@@ -870,8 +872,13 @@ export const SHAPES = {
     const k=tools(p,item,origin)
     k.box(.12,.12,k.W-.24,k.D-.24,0,.28,'#7c5940')
     k.box(.16,.16,k.W-.32,k.D-.32,.28,.06,'#a97954')
-    const q=k.screen(k.W/2,k.D/2,.35), pulse=Math.sin((t||0)/240)
-    k.overlay(()=>{p.ctx.fillStyle='#2e2935';p.ctx.beginPath();p.ctx.arc(q[0],q[1],Math.max(4,9+pulse),0,Math.PI*2);p.ctx.fill()})
+    const q=k.screen(k.W/2,k.D/2,.35), angle=item.powered === false ? .5 : (t||0)/430
+    k.overlay(()=>{
+      const ctx=p.ctx
+      ctx.fillStyle='#302c32';ctx.beginPath();ctx.ellipse(q[0],q[1],12,6,0,0,Math.PI*2);ctx.fill()
+      ctx.fillStyle='#ac725c';ctx.beginPath();ctx.ellipse(q[0],q[1],4,2,0,0,Math.PI*2);ctx.fill()
+      ctx.fillStyle='#e6c099';ctx.fillRect(q[0]+6*Math.cos(angle),q[1]+3*Math.sin(angle),2,1)
+    })
     k.box(k.W-.32,.24,.07,.36,.34,.06,'#d8c78b')
   },
 
@@ -881,7 +888,7 @@ export const SHAPES = {
     k.box(.16,.16,k.W-.32,k.D-.32,.22,.08,'#69b9cf')
     k.box(k.W/2-.16,k.D/2-.16,.32,.32,.3,.75,'#8d8983')
     k.box(k.W/2-.32,k.D/2-.32,.64,.64,1.05,.12,'#aaa59d')
-    k.box(k.W/2-.08,k.D/2-.08,.16,.16,1.17,.25+water,'#8bd4e3')
+    if (item.powered !== false) k.box(k.W/2-.08,k.D/2-.08,.16,.16,1.17,.25+water,'#8bd4e3')
   },
 
   picnic_table(p, item, origin) {

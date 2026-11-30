@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api'
 import Icon from '../components/Icon'
-import PetCanvas from '../render/PetCanvas'
+import BallGameView from '../world/ballGameView.jsx'
 import PetRunner from '../render/PetRunner'
 import { definirMudo, estaMudo } from '../jogoAudio'
 import GameCozinha from './GameCozinha'
@@ -160,7 +160,8 @@ export default function Games() {
       setPet(r.pet)
       window.casalSound?.('success')
       const unidade = game === 'corrida' ? 'petisco' : 'ponto'
-      const placar = `${pontos} ${unidade}${pontos === 1 ? '' : 's'}!`
+      const confirmado = r.score ?? pontos
+      const placar = `${confirmado} ${unidade}${confirmado === 1 ? '' : 's'}!`
       const premio = r.coins ? `Vocês ganharam ${r.coins} Corações.` : `${r.pet.name} ficou mais feliz.`
       setStatus({ game, kind: 'ok', text: `${placar} ${premio}` })
     } catch (e) {
@@ -210,29 +211,9 @@ export default function Games() {
 
   const bolinha = pet && (
     <>
-      <div className={`pet-game card ${cheia ? 'cheia' : ''}`}>
-        <div className="game-hud">
-          <strong>{score}/12</strong>
-          <span>combo ×{combo}</span>
-          <span role="img" aria-label={`${lives} de 3 vidas`}>{'●'.repeat(lives)}{'○'.repeat(3 - lives)}</span>
-          <span>{time}s</span>
-        </div>
-        <div className="game-bush bush-a" />
-        <div className="game-bush bush-b" />
-        <PetCanvas pet={pet} />
-        {playing && (
-          <button
-            ref={bolaRef}
-            className="game-ball"
-            aria-label="Pegar bolinha"
-            style={{ left: `${left}%`, top: `${top}%` }}
-            onClick={hit}
-            onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}
-          />
-        )}
-        {playing && combo >= 4 && <div className="game-perfect">Combo! Está ficando rápido.</div>}
-        {fase === 'pausado' && <div className="runner-overlay" role="status"><strong>Bolinha pausada</strong></div>}
-      </div>
+      <BallGameView pet={pet} enabled={!cansado} playing={playing} paused={fase === 'pausado'}
+        score={score} combo={combo} lives={lives} time={time} target={target} left={left} top={top}
+        tempo={tempo} deadline={proximaTroca} interval={intervaloBolinha(score)} ballRef={bolaRef} hit={hit} fullScreen={cheia} />
       <button className="btn btn-primary btn-block" disabled={sending || cansado}
         onClick={playing ? relogio.pausar : fase === 'pausado' ? relogio.continuar : start}>
         <Icon name="game" size={18} />

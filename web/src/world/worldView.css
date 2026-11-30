@@ -1,0 +1,28 @@
+.world-house { --world-ink:#27372d; --world-cream:#f6f1e5; display:flex; flex-direction:column; isolation:isolate; background:#f3eddd; color:var(--world-ink); font-family:inherit; }
+.world-toolbar,.world-options { display:flex; align-items:center; gap:7px; padding:9px 10px; }
+.world-toolbar { justify-content:space-between; border-bottom:1px solid #374c3428; }
+.world-house button,.lot-render-choice button { font-family:inherit; font-size:13px; font-weight:700; line-height:1.12; color:inherit; cursor:pointer; }
+.world-house button { box-shadow:none; transform:none; }
+.world-house button:active { box-shadow:none; transform:none; }
+.world-lens button:hover,.world-options button:hover { background-color:#dfe7d9; }
+.world-switch { display:flex; align-items:stretch; border:1px solid #b9b9a6; border-radius:18px; overflow:hidden; background:#e8e5d6; }
+.world-switch button { border:none; padding:8px 13px; min-height:34px; background:transparent; }
+.world-switch button[aria-pressed="true"] { background:#3d5644; color:#fff9eb; }
+.world-day { border:0; background:transparent; display:flex; align-items:center; gap:5px; padding:8px 5px; }
+.world-day span { font:19px/1 Georgia,serif; color:#926638; }
+.world-viewport { position:relative; height:clamp(300px,53svh,575px); min-width:0; background:#c5c8ae; }
+.world-drawing,.world-drawing canvas { width:100%; height:100%; display:block; }
+.world-drawing { touch-action:none; user-select:none; cursor:grab; }
+.world-drawing:active { cursor:grabbing; }
+.world-lens { position:absolute; display:flex; align-items:center; gap:1px; bottom:10px; right:10px; padding:3px; border:1px solid #52634f5c; border-radius:22px; box-shadow:0 2px 8px #26312529; color:#2c4132; background:#fcfaefeF; }
+.world-lens button { display:grid; place-items:center; min-width:38px; height:36px; background:transparent; border:0; border-radius:50%; font:500 23px/1 system-ui,sans-serif; }
+.world-lens span { height:19px; width:1px; background:#b9bfac; margin:0 2px; }
+.world-options { flex-wrap:wrap; border-top:1px solid #a8af98; gap:3px 5px; }
+.world-options button,.lot-render-choice button { background:none; border:0; border-radius:8px; padding:7px 8px; font-size:12px; font-weight:700; }
+.world-options button[aria-pressed="true"] { background:#dae5d5; }
+.world-house button:focus-visible,.lot-render-choice button:focus-visible { outline:3px solid #669778; outline-offset:-3px; }
+.world-house.expanded { position:fixed; z-index:120; inset:0; height:100dvh; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.world-house.expanded .world-viewport { flex:1; height:auto; }
+.lot-render-choice { display:flex; gap:6px; align-items:center; justify-content:space-between; padding:5px 9px; color:#405646; font-size:12px; }
+.lot-loading { display:grid; min-height:320px; place-items:center; color:#354c39; background:#dce2d4; }
+@media(max-width:360px) { .world-lens button {min-width:34px} .world-options {padding:6px 4px} .world-options button {padding:6px} }

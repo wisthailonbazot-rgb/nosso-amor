@@ -1,44 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { advanceRunner, tickRunner, IMPULSO, VEL_INICIAL, TETO_PONTOS, PET_X, nascer } from '../world/runnerPhysics.js'
+import { useRunnerSurface, surfaceStyle } from '../world/runnerSurface.jsx'
 import { Painter } from './pixel'
 import { drawPet } from './PetCanvas'
 import useRelogioJogoPet from '../screens/useRelogioJogoPet'
 
-/**
- * Corrida do bichinho.
- *
- * Ele corre sozinho e você decide QUANDO pular e QUANDO abaixar. Obstáculo tira
- * uma vida, petisco vale ponto. Três vidas e acabou.
- *
- * Três escolhas que valem explicar:
- *
- * 1. **O jogo inteiro roda no laço de desenho, não no React.** Posição do
- *    bichinho, dos obstáculos e do chão mudam ~60 vezes por segundo; se cada
- *    quadro virasse `setState`, a árvore de componentes seria reconstruída 60
- *    vezes por segundo pra mexer três números. O React só fica sabendo do que
- *    interessa a ELE: pontos, vidas e o fim da partida.
- *
- * 2. **O bichinho é o mesmo desenho do resto do app.** Não existe um sprite
- *    "de corrida": é o `drawPet` de sempre, recebendo `action`. Assim o gato
- *    continua gato e o dragão continua dragão dentro do jogo, e o acessório que
- *    vocês compraram aparece aqui também. Com o motor novo (`petRig.js`), ele
- *    ainda por cima corre em GALOPE de verdade e abaixa dobrando as pernas.
- *
- * 3. **A pista se ajusta ao espaço, pela ALTURA.** A largura da arte é fixa em
- *    320 e a altura acompanha o formato do quadro, então em tela cheia o que
- *    sobra vira céu. O motivo de ser a altura, e não a largura, está explicado
- *    junto da conta — são dois defeitos medidos, não preferência.
- */
-
+// The track simulation is shared between the GPU surface and the Lite painter.
+// The HUD and the server receive only lives, awarded points and active time.
 const LARGURA_ARTE = 320  // largura da arte, em pixels de canvas; a ALTURA acompanha
 const ALTURA_MIN = 120
 const ALTURA_MAX = 340
 const CHAO_DO_FUNDO = 32  // o chão fica sempre a esta distância da borda de baixo
-const GRAVIDADE = 0.42
-const IMPULSO = -6.4
-const VEL_INICIAL = 1.5
-const TETO_PONTOS = 40    // igual ao teto do servidor em `JOGOS`
-
 /** Quanto o dedo precisa andar pra virar gesto, em pixels de tela. */
 const GESTO_MIN = 22
 
@@ -51,46 +24,6 @@ const GESTO_MIN = 22
 const PET_L = 84
 const PET_A = 72
 const PET_ESCALA = PET_A / 108
-// Onde ele corre, em pixels de arte. UM número, usado pela colisão E pelo
-// desenho: separados, eles divergem na primeira vez que alguém mexer num só, e
-// o jogo passa a bater em coisa que não encostou nele.
-const PET_X = 60
-
-/**
- * O que vem vindo pela pista.
- *
- *   pedra    — baixo: tem que PULAR
- *   tronco   — baixo e largo: pular, e o pulo precisa ser no tempo certo
- *   galho    — ALTO: pular não adianta, tem que ABAIXAR
- *   abelha   — alta e balançando: também é de abaixar
- *   petisco  — ponto, no chão
- *   ossinho  — ponto, no alto: só pega pulando
- *
- * Ter obstáculo alto é o que dá sentido ao abaixar. Sem ele, abaixar seria um
- * botão a mais sem motivo — e o jogo continuaria sendo "toque pra pular".
- */
-const TIPOS = {
-  pedra: { altura: 'baixo', pontos: 0 },
-  tronco: { altura: 'baixo', pontos: 0 },
-  galho: { altura: 'alto', pontos: 0 },
-  abelha: { altura: 'alto', pontos: 0 },
-  petisco: { altura: 'baixo', pontos: 1 },
-  ossinho: { altura: 'alto', pontos: 1 },
-}
-
-const nascer = (x, tipo) => ({ x, tipo, pego: false })
-
-/** Sorteia o que vem, apertando conforme o placar sobe. */
-function sortear(pontos) {
-  const r = Math.random()
-  if (r < 0.34) return pontos > 6 && Math.random() < 0.4 ? 'ossinho' : 'petisco'
-  if (r < 0.56) return 'pedra'
-  if (r < 0.72) return 'tronco'
-  // os de abaixar só entram depois que a pessoa pegou o jeito de pular
-  if (pontos < 3) return 'pedra'
-  return r < 0.87 ? 'galho' : 'abelha'
-}
-
 export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = false, ativo = true, enviando = false }) {
   const quadroRef = useRef(null)
   const canvasRef = useRef(null)
@@ -100,6 +33,10 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   const [placar, setPlacar] = useState({ pontos: 0, vidas: 3, rodando: false })
   const [fim, setFim] = useState(null)
   const [dim, setDim] = useState({ w: LARGURA_ARTE, h: 150, chao: 150 - CHAO_DO_FUNDO })
+
+  const view = useRunnerSurface('runner', ativo, ativo && relogio.fase === 'jogando', () => ({
+    state: jogoRef.current, petX: PET_X, pet, ms: relogio.tempo(),
+  }))
 
   // ---------------------------------------------------------------- tamanho
   //
@@ -139,6 +76,7 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   function comecar() {
     aoComecar?.()
     jogoRef.current = {
+      distancia: 0, simTime: 0, saldo: 0,
       y: 0,              // altura acima do chão
       vy: 0,
       noAr: false,
@@ -245,90 +183,33 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !ativo) return
-    const p = new Painter(canvas)
-    p.resize(dim.w, dim.h)
-
-    // O bichinho é desenhado num canvas de rascunho JÁ NO TAMANHO da pista e
-    // colado sem redução — mesma correção feita no cômodo. Pintar em 128x108 e
-    // encolher pra 54x46 descartava dois de cada três pixels, e era o que
-    // deixava ele esfarelado dentro do jogo.
-    const rascunho = document.createElement('canvas')
-    const pintorPet = new Painter(rascunho)
-    pintorPet.resize(PET_L, PET_A)
+    let lite
+    if (!view.ready) {
+      const painter = new Painter(canvas)
+      painter.resize(dim.w, dim.h)
+      const scratch = document.createElement('canvas')
+      const actor = new Painter(scratch)
+      actor.resize(PET_L, PET_A)
+      const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+      lite = () => desenhar(painter, actor, scratch, pet, jogoRef.current, relogio.tempo(), dim, motion.matches)
+      lite()
+    }
 
     let quadro = 0
-
+    const sync = j => setPlacar({ pontos:j.pontos, vidas:j.vidas, rodando:true })
+    const point = j => { sync(j); window.casalSound?.('success') }
+    const tick = j => tickRunner(j,dim.w,point,sync,terminar)
     const laco = () => {
       if (!relogio.jogando()) return
       const j = jogoRef.current
-      desenhar(p, pintorPet, rascunho, pet, j, relogio.tempo(), dim)
-      if (j.rodando) avancar(j)
-      quadro = requestAnimationFrame(laco)
+      const now = relogio.tempo()
+      advanceRunner(j, now, tick)
+      lite?.()
+      if (j.rodando) quadro = requestAnimationFrame(laco)
     }
-    // um quadro na hora: aba em segundo plano não recebe `requestAnimationFrame`
-    desenhar(p, pintorPet, rascunho, pet, jogoRef.current, relogio.tempo(), dim)
     if (relogio.jogando()) quadro = requestAnimationFrame(laco)
-    return () => {
-      cancelAnimationFrame(quadro)
-    }
-  }, [pet, dim.w, dim.h, dim.chao, ativo, relogio.fase])
-
-  /** A física e as colisões. Fica fora do React de propósito (ver o cabeçalho). */
-  function avancar(j) {
-    j.vy += GRAVIDADE
-    j.y = Math.min(0, j.y + j.vy)
-    if (j.y >= 0) {
-      j.y = 0
-      j.vy = 0
-      j.noAr = false
-    }
-
-    // acelera devagar: o jogo aperta sozinho sem precisar de fases
-    j.vel = Math.min(4.2, VEL_INICIAL + j.pontos * 0.07)
-    for (const c of j.coisas) c.x -= j.vel
-    j.coisas = j.coisas.filter((c) => c.x > -30)
-
-    j.proxima -= j.vel
-    if (j.proxima <= 0) {
-      j.coisas.push(nascer(dim.w + 20, sortear(j.pontos)))
-      // espaço mínimo cresce com a velocidade, senão vira impossível
-      j.proxima = 90 + Math.random() * 70 + j.vel * 14
-    }
-
-    if (j.piscando > 0) j.piscando -= 1
-    if (j.abaixado > 0) j.abaixado -= 1
-
-    // Caixa de colisão do bichinho: estreita de propósito. Larga demais, o jogo
-    // parece injusto ("passei longe e perdi") — e injusto é o que faz largar.
-    const petX = PET_X
-    const noAlto = j.y < -14        // pulou o bastante pra passar por cima
-    const agachado = j.abaixado > 0 && !j.noAr
-    for (const c of j.coisas) {
-      if (c.pego || c.x > petX + 12 || c.x < petX - 14) continue
-      const regra = TIPOS[c.tipo]
-
-      // Quem escapa de quê: do obstáculo BAIXO se escapa pulando; do ALTO,
-      // abaixando. É a regra inteira do jogo, num lugar só.
-      const escapou = regra.altura === 'baixo' ? noAlto : agachado
-
-      if (regra.pontos) {
-        // ponto: o de cima só é alcançado no ar, o de baixo só no chão
-        const alcancou = regra.altura === 'alto' ? noAlto : !agachado
-        if (!alcancou) continue
-        c.pego = true
-        j.pontos = Math.min(TETO_PONTOS, j.pontos + regra.pontos)
-        setPlacar({ pontos: j.pontos, vidas: j.vidas, rodando: true })
-        window.casalSound?.('success')
-        if (j.pontos >= TETO_PONTOS) return terminar(j)
-      } else if (!escapou && j.piscando <= 0) {
-        c.pego = true
-        j.vidas -= 1
-        j.piscando = 40
-        setPlacar({ pontos: j.pontos, vidas: j.vidas, rodando: true })
-        if (j.vidas <= 0) return terminar(j)
-      }
-    }
-  }
+    return () => cancelAnimationFrame(quadro)
+  }, [pet, dim.w, dim.h, dim.chao, ativo, relogio.fase, view.ready])
 
   function terminar(j) {
     j.rodando = false
@@ -355,7 +236,8 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
         onPointerCancel={cancelarGesto}
         onLostPointerCapture={cancelarGesto}
       >
-        <canvas ref={canvasRef} className="runner-canvas" />
+        <canvas ref={canvasRef} className="runner-canvas" style={{visibility:view.ready?'hidden':'visible'}} />
+        {ativo && <canvas ref={view.canvas} aria-hidden="true" style={{...surfaceStyle,visibility:view.ready?'visible':'hidden'}} />}
         {/* O placar mora DENTRO da pista. Ele é posicionado de forma absoluta, e
             fora de um pai com `position: relative` ele se ancorava na PÁGINA —
             aparecia por cima do título da tela, não sobre o jogo. */}
@@ -409,7 +291,8 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
 }
 
 // ------------------------------------------------------------------ desenho
-function desenhar(p, pintorPet, rascunho, pet, j, t, dim) {
+function desenhar(p, pintorPet, rascunho, pet, j, t, dim, reduced) {
+  if (reduced) t = 0
   const { w: LARGURA, h: ALTURA, chao: CHAO } = dim
   p.clear('#bfe0ef')
 
@@ -472,7 +355,7 @@ function desenhar(p, pintorPet, rascunho, pet, j, t, dim) {
   }
 
   // o bichinho
-  const piscando = j.piscando > 0 && Math.floor(j.piscando / 4) % 2 === 0
+  const piscando = !reduced && j.piscando > 0 && Math.floor(j.piscando / 4) % 2 === 0
   if (!piscando) {
     const agachado = j.abaixado > 0 && !j.noAr
     pintorPet.clear()

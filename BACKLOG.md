@@ -15,10 +15,10 @@ Legenda: **[ ]** a fazer · **[~]** em andamento · **[x]** pronto e testado
 |---|---|---|
 | Backend | FastAPI + PostgreSQL na VPS, **com limite de memória fixo** | A VPS tem 2,1 GB livres e zero swap; o Supabase self-hosted (~2 GB) engoliria a folga e o kernel mataria o app da barbearia. O limite garante que um vazamento aqui não derruba nada de lá. |
 | Tempo real | WebSocket próprio do FastAPI | Sem Redis, sem broker, sem container extra. Exige **1 worker** — está comentado em `realtime.py`. |
-| App | React + Vite, PWA instalável (e APK por Capacitor depois) | Resolve o iPhone dela sem AltStore, sem PC ligado e sem expirar em 7 dias. |
+| App | React + Vite, PWA instalável e APK Android por Capacitor | O iPhone usa a instalação pela Tela de Início. O Android também dispõe de um pacote assinado que preserva os dados ao atualizar. |
 | Notificação | Web Push (VAPID), iOS 16.4+ pela Tela de Início | Push de verdade nos dois aparelhos, custo zero, sem conta Apple. |
 | Arte da interface | Direção A — "livro de histórias" (papel recortado, grão, contorno desenhado) | Escolhida em 23/08 sobre o visual genérico anterior. |
-| Arte dos cenários | Pixel art **isométrico 2.5D**, resolução alta (1 pixel de arte = 1 px de CSS) | Escolhida em 23/08. Motor próprio em `web/src/render/`. |
+| Arte dos cenários do jogo | Three.js com animais articulados, móveis 3D e materiais detalhados. Planta 2D disponível no celular. | Em 30/11 o dono pediu a reformulação gráfica e animações mais realistas. O motor de agosto atende a vista leve. |
 | Datas | Dia de calendário é sempre texto `YYYY-MM-DD`, nos dois lados | Erro que já custou caro em outro projeto: DATE virando instante e voltando um dia. Ver `clock.py` e `lib/dates.js`. |
 | Moedas | Nada mexe em `wallets.balance` direto; tudo passa por `economy.earn/spend` com `dedupe_key` | O índice único do banco é o que impede moeda dobrada — não um `if`, que perde a corrida no toque duplo. |
 
@@ -1759,3 +1759,15 @@ Detalhes: HANDOFF 9.40.
 - [ ] Validar o microfone, o áudio e os dados móveis no iPhone e no Android físicos do casal.
 
 Detalhes na seção 9.41 do HANDOFF.
+
+### 30/11/2026 — Reformular o jogo e refinar os animais
+
+- [x] Migrar a casa, a cidade e o jardim para um motor 3D. Usar a planta salva e permitir que a pessoa continue em 2D.
+- [x] Conferir os 61 móveis em quatro rotações e oferecer uma visualização ampliada com giro na loja.
+- [x] Dar aos seis animais formas próprias, crescimento, marcha, repouso e reações. Refinar a pelagem, os focinhos, os olhos e as asas.
+- [x] Permitir projetos de decoração, pisos desenhados, divisórias, interruptores, rotinas com móveis, brincadeira de buscar e passeios compartilhados pelo bairro.
+- [x] Conferir que os dois perfis vejam compras repetidas e adoções, incluindo dois animais da mesma espécie.
+- [x] Atualizar e abrir o APK no Galaxy S24 do dono e medir a renderização da cidade durante o uso.
+- [ ] Confirmar a percepção do som no alto-falante do casal e o uso de microfone e dados móveis no iPhone físico.
+
+Detalhes na seção 9.42 do HANDOFF.

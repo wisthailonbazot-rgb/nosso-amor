@@ -3,45 +3,78 @@ import { drawItem } from './furniture'
 import { project, tileDiamond, unproject } from './iso'
 import { drawHousePet, drawMess } from './room'
 import { Painter } from './pixel'
-import { buildHousePlan, canStep, cellKey, findPath, freeCell } from './housePlan'
-import { pontosDeInteresse } from './petWander'
+import {buildHousePlan,cellKey,roomCorners} from './housePlan'
+import {createResidentTraffic} from '../world/lotTraffic'
+import {createSceneFoley} from '../world/sceneFoley'
 import { lotMetrics, makeLotFloor } from './houseLotRender'
 
-export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=false, hover, selectedId, onPickTile, onReleaseTile, onTapPet, pets=[] }) {
-  const holderRef=useRef(null), canvasRef=useRef(null), walkers=useRef(new Map())
+export default function HouseLotCanvas(props) {
+  const [Scene,setScene]=useState(null)
+  const [flat,setFlat]=useState(false)
+  const [failed,setFailed]=useState(false)
+  useEffect(()=>{
+    if(flat)return
+    let alive=true
+    import('../world/HouseWorldView.jsx').then(module=>{
+      if(alive)setScene(()=>module.default)
+    }).catch(()=>{if(alive){setFailed(true);setFlat(true)}})
+    return ()=>{alive=false}
+  },[flat])
+  if(flat)return <>
+    <HouseLotPlan {...props}/>
+    <div className="lot-render-choice">
+      {failed && <span role="status">A planta leve está ativa neste aparelho.</span>}
+      <button type="button" onClick={()=>{setFailed(false);setFlat(false)}}>Abrir em 3D</button>
+    </div>
+  </>
+  if(!Scene)return <div className="lot-loading" role="status">Preparando a casa em 3D…</div>
+  return <Scene {...props} onFlat={()=>setFlat(true)} onFailure={()=>{setFailed(true);setFlat(true)}}/>
+}
+
+function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selectedId, onPickTile, onReleaseTile, onTapPet, onTapItem, onCleanMess, floorTool=false, wallTool, onFloorStroke, onWallStroke, pets=[], routines=[] }) {
+  const toolActive=floorTool || wallTool
+  const onStroke=wallTool ? onWallStroke : onFloorStroke
+  const holderRef=useRef(null), canvasRef=useRef(null)
+  const traffic=useMemo(()=>createResidentTraffic(),[])
   const petTargets = useRef([])
   const [scale,setScale]=useState(.25), [fullWalls,setFullWalls]=useState(false)
   const [fitScale,setFitScale]=useState(.25)
   const plan=useMemo(()=>buildHousePlan(rooms,doors),[rooms,doors])
   const metrics=useMemo(()=>lotMetrics(plan),[plan.cols,plan.rows])
-  const roomGeometry = plan.rooms.map(r => [r.code,r.x,r.y,r.w,r.h].join(':')).join('|')
-  const geometryKey=plan.rooms.map((r)=>`${r.code}:${r.x}:${r.y}:${r.w}:${r.h}:${r.floor}:${r.wall}`).join('|')+plan.doors.map((d)=>d.key).join('|')
+  const roomGeometry = activeRoom && [activeRoom.code,activeRoom.x,activeRoom.y,activeRoom.w,activeRoom.h].join(':')
+  const geometryKey=JSON.stringify(plan.rooms.map(r=>[r.code,r.x,r.y,r.w,r.h,r.floor,r.wall,r.tiles,r.partitions]))+plan.doors.map(d=>d.key).join('|')
   // Arrastar um móvel muda `plan.occupied`, mas não muda chão, paredes ou
   // paisagem. Recriar um canvas de milhares de pixels a cada pointermove era
   // a principal engasgada do editor.
   const floor=useMemo(()=>makeLotFloor(plan,metrics,fullWalls),[geometryKey,metrics,fullWalls])
   const current=useRef(null)
-  current.current={plan,metrics,floor,editing,hover,selectedId,activeRoom,pets,fullWalls}
+  current.current={plan,metrics,floor,editing,hover,selectedId,activeRoom,pets,routines,fullWalls}
 
   useLayoutEffect(()=>{
     const h=holderRef.current
+    let frame=0
     const measure=()=>{
+      if(!h.clientWidth || !h.clientHeight)return
       const fit=Math.min(1,h.clientWidth/metrics.width,h.clientHeight/metrics.height)
-      const focus=Math.min(1,fit*1.8)
-      setFitScale(fit); setScale(focus)
-      requestAnimationFrame(()=>{
-        const inside=plan.rooms.filter((r)=>!r.outdoor)
-        const centers=inside.map((r)=>project(r.x+r.w/2,r.y+r.h/2,.7,metrics.origin))
-        const center=centers.length
-          ? [centers.reduce((sum,p)=>sum+p[0],0)/centers.length,centers.reduce((sum,p)=>sum+p[1],0)/centers.length]
-          : [metrics.width/2,metrics.height/2]
+      let focus=fit,center=[metrics.width/2,metrics.height/2]
+      if(activeRoom){
+        const tall=activeRoom.outdoor ? .7 : 1.7
+        const points=roomCorners(activeRoom).flatMap(([x,y])=>[project(x,y,0,metrics.origin),project(x,y,tall,metrics.origin)])
+        const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
+        const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys)
+        focus=Math.max(fit,Math.min(1.5,.93*h.clientWidth/(right-left),.91*h.clientHeight/(bottom-top)))
+        center=[(left+right)/2,(top+bottom)/2]
+      }
+      setFitScale(fit);setScale(focus)
+      cancelAnimationFrame(frame)
+      frame=requestAnimationFrame(()=>{
         h.scrollLeft=Math.max(0,center[0]*focus-h.clientWidth/2)
         h.scrollTop=Math.max(0,center[1]*focus-h.clientHeight/2)
       })
     }
     measure()
-    const observer=new ResizeObserver(measure); observer.observe(h)
-    return ()=>observer.disconnect()
+    const observer=new ResizeObserver(measure);observer.observe(h)
+    return ()=>{observer.disconnect();cancelAnimationFrame(frame)}
   },[metrics.width,metrics.height,roomGeometry])
 
   function zoom(value) {
@@ -53,6 +86,8 @@ export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=fa
 
   useEffect(()=>{
     const p=new Painter(canvasRef.current); p.resize(metrics.width,metrics.height)
+    const foley=createSceneFoley(holderRef.current)
+    const canvas=canvasRef.current, holder=holderRef.current
     let frame=0, last=0
     function paint(t) {
       frame=requestAnimationFrame(paint)
@@ -60,67 +95,35 @@ export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=fa
       const dt=Math.min(.08,(t-last)/1000); last=t
       const s=current.current, queue=[]
       p.ctx.drawImage(s.floor,0,0)
+      if(s.activeRoom?.unlocked===false){
+        const corners=roomCorners(s.activeRoom,.14)
+        p.strokePoly(corners.map(([x,y])=>project(x,y,.38,metrics.origin)),'#d79e60')
+        for(const [x,y] of corners)p.line(...project(x,y,0,metrics.origin),...project(x,y,.56,metrics.origin),'#96633b')
+      }
       for(const room of s.plan.rooms) {
-        for(const item of room.items || []) queue.push({...item,col:room.x+item.col,row:room.y+item.row,roomCode:room.code})
+        for(const item of room.items || []) {
+          const control=Object.values(room.ambience || {}).find(setting=>setting.codes.includes(item.code))
+          queue.push({...item,powered:control?.enabled,col:room.x+item.col,row:room.y+item.row,roomCode:room.code})
+        }
         for(const mess of room.mess || []) queue.push({...mess,col:room.x+mess.col,row:room.y+mess.row,w:1,d:1,mess:true})
       }
-      const live=new Set()
-      for(const pet of s.pets.filter((p)=>p.species)) {
-        live.add(pet.id)
-        let walk=walkers.current.get(pet.id)
-        if(!walk || walk.sourceRoom!==pet.room_code || !s.plan.cells.has(cellKey(...walk.cell)) || s.plan.occupied.has(cellKey(...walk.cell))) {
-          const cell=freeCell(s.plan,pet.room_code)
-          if(!cell) continue
-          walk={cell,pos:[...cell],path:[],activity:null,wait:t+500+(pet.id%5)*210,step:0,lastSound:0,sourceRoom:pet.room_code};walkers.current.set(pet.id,walk)
-        }
-        const frozen=pet.sick || pet.mood==='sonolento' || pet.reaction || s.editing
-        if(!frozen) {
-          if(walk.path.length && !canStep(s.plan,walk.cell,walk.path[0])) {walk.path=[];walk.pos=[...walk.cell];walk.activity=null}
-          if(!walk.path.length && t>walk.wait) {
-            const roomCode=s.plan.cells.get(cellKey(...walk.cell))
-            const room=s.plan.byCode.get(roomCode)
-            walk.activity=null
-            if (room && walk.step % 2 === 0) {
-              const nearby = pontosDeInteresse(room.items, (c,r) =>
-                c >= 0 && r >= 0 && c < room.w && r < room.h &&
-                !s.plan.occupied.has(cellKey(room.x+c, room.y+r)))
-              if (nearby.length) {
-                const interest = nearby[(Math.floor(walk.step/2) + pet.id) % nearby.length]
-                for (const [c,r] of interest.vizinhas) {
-                  const path=findPath(s.plan,walk.cell,[room.x+c,room.y+r])
-                  if (path.length) {
-                    walk.path=path.slice(1)
-                    walk.activity=interest
-                    walk.step++
-                    break
-                  }
-                }
-              }
-            }
-            const targets=s.plan.doors.flatMap((d)=>d.a===roomCode?[d.b]:d.b===roomCode?[d.a]:[])
-            for(let n=0;!walk.activity && n<targets.length;n++) {
-              const target=freeCell(s.plan,targets[(walk.step+n)%targets.length])
-              const path=target?findPath(s.plan,walk.cell,target):[]
-              if(path.length>1) {walk.path=path.slice(1);walk.step++;break}
-            }
-            walk.wait=t+(walk.activity?.dur[0] ?? 2200)
-          }
-          if(walk.path.length) {
-            const target=walk.path[0], dx=target[0]-walk.pos[0],dy=target[1]-walk.pos[1],dist=Math.hypot(dx,dy),step=dt*1.6
-            if(dist<=step) {
-              walk.cell=[...target];walk.pos=[...target];walk.path.shift()
-              // Som acompanha distância percorrida, não o número de quadros.
-              // Assim celular rápido e lento ouvem a mesma quantidade de passos.
-              if(t-walk.lastSound>360){window.casalSound?.('pet-step',pet.species);walk.lastSound=t}
-              if(!walk.path.length)walk.wait=t+(walk.activity?.dur[0] ?? 2200)
-            }
-            else {walk.pos[0]+=dx/dist*step;walk.pos[1]+=dy/dist*step}
-            walk.facing=dx-dy>=0?'direita':'esquerda'
-          }
-        }
-        queue.push({...pet,_pet:true,col:walk.pos[0],row:walk.pos[1],w:1,d:1,olhando:walk.facing || 'direita',action:pet.reaction || (pet.sick?'doente':pet.mood==='sonolento'?'dormir':walk.path.length && !s.editing?'andar':walk.activity?.acao || 'parado')})
+      const surface=canvas.getBoundingClientRect(), clip=holder.getBoundingClientRect()
+      function inFrame(walk) {
+        const [x,y]=project(walk.x,walk.z,.35,metrics.origin)
+        const px=surface.left+x*surface.width/metrics.width, py=surface.top+y*surface.height/metrics.height
+        return px>=clip.left && px<=clip.right && py>=clip.top && py<=clip.bottom
       }
-      for(const id of walkers.current.keys())if(!live.has(id))walkers.current.delete(id)
+      const walkers=traffic.update(s.plan,s.pets,{now:t/1000,dt,editing:s.editing,routines:s.routines,inFrame,
+        audibleRoom:s.activeRoom?.code ?? null,onAudibleTarget:foley.setTarget,onFoley:foley.play,
+        onStep:species=>{if(foley.inView())window.casalSound?.('pet-step',species)}})
+      for(const pet of s.pets){
+        const walk=walkers.get(pet.id)
+        if(!walk)continue
+        const x=walk.x+((walk.restSpot?.x ?? walk.x)-walk.x)*walk.restBlend
+        const z=walk.z+((walk.restSpot?.z ?? walk.z)-walk.z)*walk.restBlend
+        queue.push({...pet,_pet:true,col:x-.5,row:z-.5,w:1,d:1,action:walk.action,
+          olhando:Math.sin(walk.yaw)-Math.cos(walk.yaw)>=0?'direita':'esquerda'})
+      }
       // Paredes e portas dividem a fila de profundidade com os móveis.
       queue.sort((a,b)=>(a.col+a.row+(a.w+a.d)/2)-(b.col+b.row+(b.w+b.d)/2))
       const targets=[]
@@ -144,7 +147,7 @@ export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=fa
       }
     }
     paint(performance.now())
-    return ()=>cancelAnimationFrame(frame)
+    return ()=>{cancelAnimationFrame(frame);foley.dispose()}
   },[metrics])
 
   function target(e) {
@@ -159,29 +162,40 @@ export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=fa
   function down(e) {
     if (drag.current || !e.isPrimary) return
     const tile=target(e), room=tile && plan.byCode.get(tile.roomCode)
-    const hit=editing && room?.code===activeRoom?.code && room.items?.some((i)=>tile.col>=i.col&&tile.col<i.col+i.w&&tile.row>=i.row&&tile.row<i.row+i.d)
+    const paint=toolActive && room?.code===activeRoom?.code
+    const hit=editing && !toolActive && room?.code===activeRoom?.code && room.items?.some((i)=>tile.col>=i.col&&tile.col<i.col+i.w&&tile.row>=i.row&&tile.row<i.row+i.d)
     const h=holderRef.current
-    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:h.scrollLeft,top:h.scrollTop,item:hit,tile}
+    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:h.scrollLeft,top:h.scrollTop,item:hit,paint,tile}
+    if(paint)onStroke?.(tile,'start')
     try{h.setPointerCapture(e.pointerId)}catch{/* ponteiro já encerrado */}
     if(hit)onPickTile?.(tile,e)
   }
   function move(e) {
     const d=drag.current;if(!d||d.id!==e.pointerId)return
-    if(d.item) {const tile=target(e);if(tile)onPickTile?.(tile,e,true)}
+    if(d.paint){const tile=target(e);if(tile?.roomCode===activeRoom?.code)onStroke?.(tile,'move')}
+    else if(d.item) {const tile=target(e);if(tile)onPickTile?.(tile,e,true)}
     else {holderRef.current.scrollLeft=d.left-(e.clientX-d.x);holderRef.current.scrollTop=d.top-(e.clientY-d.y)}
   }
   function up(e) {
     const d=drag.current
     if (!d || d.id!==e.pointerId) return
     drag.current=null
-    if(d && d.id===e.pointerId && !d.item && Math.hypot(e.clientX-d.x,e.clientY-d.y)<7) {
+    if(d.paint)onStroke?.(target(e),'end')
+    if(!d.paint && !d.item && Math.hypot(e.clientX-d.x,e.clientY-d.y)<7) {
       const rect=canvasRef.current.getBoundingClientRect()
       const x=(e.clientX-rect.left)*metrics.width/rect.width
       const y=(e.clientY-rect.top)*metrics.height/rect.height
       const touched=!editing && [...petTargets.current].reverse().find(p =>
         Math.abs(x-p.x)<=31 && y>=p.y-52 && y<=p.y+2)
+      const mess=!editing && d.tile && plan.byCode.get(d.tile.roomCode)?.mess?.find(m=>m.col===d.tile.col && m.row===d.tile.row)
       if(touched) onTapPet?.(touched.pet)
-      else if(d.tile) onPickTile?.(d.tile,e)
+      else if(mess && onCleanMess) onCleanMess(mess)
+      else if(d.tile){
+        const room=plan.byCode.get(d.tile.roomCode)
+        const item=!editing && room?.items?.find(i=> d.tile.col>=i.col && d.tile.col<i.col+i.w && d.tile.row>=i.row && d.tile.row<i.row+i.d)
+        if(item && onTapItem)onTapItem(room,item,e)
+        else onPickTile?.(d.tile,e)
+      }
     }
     onReleaseTile?.(target(e),e)
     try{holderRef.current.releasePointerCapture(e.pointerId)}catch{/* já solto */}
@@ -194,7 +208,7 @@ export default function HouseLotCanvas({ rooms, doors=[], activeRoom, editing=fa
       <button type="button" aria-label="Aproximar casa" disabled={scale>=2} onClick={()=>zoom(scale*1.5)}>+</button>
       <button type="button" aria-pressed={fullWalls} onClick={()=>setFullWalls(!fullWalls)}>{fullWalls?'Paredes altas':'Paredes recortadas'}</button>
     </div>
-    <div ref={holderRef} className={`lot-holder ${editing?'editando':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e)=>{drag.current=null;onReleaseTile?.(null,e)}}>
+    <div ref={holderRef} className={`lot-holder ${editing?'editando':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e)=>{if(drag.current?.paint)onStroke?.(null,'cancel');drag.current=null;onReleaseTile?.(null,e)}}>
       <div style={{minHeight:'100%',width:'max-content',minWidth:'100%',display:'flex',alignItems:'center'}}>
         <div className="lot-surface" style={{width:metrics.width*scale,height:metrics.height*scale}}>
         <canvas ref={canvasRef} className="lot-canvas" aria-label="Planta da casa e quintal conectados" style={{width:metrics.width*scale,height:metrics.height*scale}}/>

@@ -1,0 +1,39 @@
+.city-world {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #c2b59f;
+  border-radius: 18px;
+  background: #f5f0e5;
+  color: #3e483e;
+}
+.city-world-drawing {
+  position: relative;
+  width: 100%;
+  height: clamp(300px, min(94vw, 51svh), 550px);
+  touch-action: none;
+  background: #dddccd;
+}
+@media(max-width:699px){.city-world[data-view="overview"] .city-world-drawing{height:clamp(254px,min(78vw,45svh),450px)}}
+.city-world-drawing canvas { width: 100%; height: 100%; display: block; }
+.city-world-drawing canvas:focus-visible,.city-world-tools button:focus-visible {
+  outline: 3px solid #295a55;
+  outline-offset: -3px;
+}
+.city-world-tools { display: flex; align-items: center; gap: 2px; padding: 5px 6px; border-top: 1px solid #c9bda6; }
+.city-world-tools button {
+  white-space: nowrap; min-height: 42px; min-width: 40px; border: 0; border-radius: 12px; padding: 4px 7px;
+  background: transparent; color: inherit; font: inherit; font-size: .85rem; line-height: 1.2; font-weight: 700; box-shadow: none;
+  cursor: pointer;
+}
+.city-world-locator { display: inline-grid; place-items: center; position: relative; min-height: 42px; min-width: 54px; margin: 0; color: inherit; font-size: .85rem; font-weight: 700; white-space: nowrap; }
+.city-world-locator select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; opacity: 0; cursor: pointer; }
+.city-world-locator:focus-within { outline: 2px solid #295a55; border-radius: 10px; }
+.city-world-identify { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; padding: 6px 12px 9px; font-size: .85rem; border-top: 1px solid #ddd4c3; }
+.city-world-identify span { opacity: .82; font-size: .8rem; }
+.city-world-tools button:active,.city-world-tools button:hover { box-shadow: none; }
+.city-world-tools button[aria-pressed="true"] { background: #355e50; color: #fffaf0; }
+.city-world-zoom { display: flex; align-items: center; margin-left: auto; border-left: 1px solid #c9bda6; }
+.city-world-zoom button { font-size: 1.25rem; line-height: 1; }
+.city-world-fallback { margin: .6rem 1rem; }
+@media(min-width:700px){.city-world-drawing{height:clamp(380px,57vh,610px)}}
+@media(max-width:330px){.city-world-tools{padding:4px 2px}.city-world-tools button{padding:4px 6px;min-width:36px}}

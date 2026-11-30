@@ -38,6 +38,34 @@ def _default_clause(column) -> str:
     return " DEFAULT NULL"
 
 
+def _advance_pet_sequence(conn) -> bool:
+    # Aguarda também sessões que já escolheram o pet com SELECT FOR UPDATE.
+    conn.exec_driver_sql("LOCK TABLE pet IN EXCLUSIVE MODE")
+    highest = conn.exec_driver_sql("SELECT max(id) FROM pet").scalar_one()
+    if highest is None:
+        return False
+    # O PostgreSQL devolve o identificador qualificado e escapado da sequência
+    # pertencente à coluna, inclusive se alguém a renomeou.
+    sequence = conn.exec_driver_sql("SELECT pg_get_serial_sequence('pet', 'id')").scalar_one()
+    if sequence is None:
+        return False
+    behind = text(f"SELECT last_value < :highest OR (last_value = :highest AND NOT is_called) FROM {sequence}")
+    if not conn.scalar(behind, {"highest": highest}):
+        return False
+
+    # A trava da tabela cobre INSERT. Um cliente também pode reservar nextval
+    # diretamente. Reaplicar o CACHE atual trava a sequência até o commit sem
+    # consumir um ID. Confira o valor de novo depois de obter essa trava.
+    cache = conn.scalar(text("SELECT seqcache FROM pg_sequence WHERE seqrelid = CAST(:seq AS regclass)"),
+                        {"seq": sequence})
+    conn.exec_driver_sql(f"ALTER SEQUENCE {sequence} CACHE {cache}")
+    if not conn.scalar(behind, {"highest": highest}):
+        return False
+    conn.execute(text("SELECT setval(CAST(:seq AS regclass), :highest, true)"),
+                 {"seq": sequence, "highest": highest})
+    return True
+
+
 def run(engine: Engine) -> list[str]:
     inspector = inspect(engine)
     applied: list[str] = []
@@ -58,4 +86,6 @@ def run(engine: Engine) -> list[str]:
                 )
                 conn.execute(text(ddl))
                 applied.append(f"{table.name}.{column.name}")
+        if engine.dialect.name == "postgresql" and "pet" in existing_tables and _advance_pet_sequence(conn):
+            applied.append("sequência de pet.id")
     return applied

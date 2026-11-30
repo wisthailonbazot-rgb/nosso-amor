@@ -774,10 +774,15 @@ def test_seed(client: TestClient) -> None:
             os.path.join(HERE, "..", "web", "src", "render", "HouseLotCanvas.jsx"),
             encoding="utf-8",
         ).read()
+        with open(os.path.join(HERE, "..", "web", "src", "world", "lotResidents.js"), encoding="utf-8") as source:
+            resident_motion = source.read()
+        with open(os.path.join(HERE, "..", "web", "src", "world", "lotWorld.js"), encoding="utf-8") as source:
+            house_world = source.read()
         check(
             "o som de passo acompanha celulas realmente percorridas",
-            "'pet-step'" in house_canvas and "lastSound" in house_canvas,
-            "o passeio voltou a ser silencioso ou dependente de quadros",
+            all("'pet-step'" in renderer and "traffic.update(" in renderer for renderer in (house_canvas, house_world))
+            and "walk.footDistance+=moved" in resident_motion and "onStep?.(pet.species)" in resident_motion,
+            "a planta e a casa 3D precisam usar os passos por distância do mesmo morador",
         )
 
         pet_router = open(

@@ -133,6 +133,21 @@
   gap: 5px;
 }
 
+.shop-quantity {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:.45rem;
+  font-size:.78rem;
+}
+.shop-quantity select {
+  width:auto;
+  min-height:36px;
+  max-width:4.1rem;
+  padding:3px 6px;
+  font:inherit;
+  font-weight:700;
+}
 .shop-buy-stack .btn-sm {
   width: 100%;
   justify-content: center;
@@ -2116,7 +2131,8 @@ button:disabled,
   background: var(--cream);
   color: var(--ink);
 }
-.pet-chip canvas { image-rendering: pixelated; display: block; }
+.pet-chip .pet-species-portrait { width: 50px; height: 40px; object-fit: contain; display: block; }
+.pet-chip canvas { image-rendering: pixelated; }
 .pet-chip span {
   font: 700 9px 'Baloo 2', sans-serif;
   max-width: 52px;

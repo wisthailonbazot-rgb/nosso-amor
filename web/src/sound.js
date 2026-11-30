@@ -1,6 +1,7 @@
 // Um AudioContext para o jogo, criado durante um gesto do usuário.
 import { GRAVACOES, carregarPassos, carregarVoz, temGravacao, tocarGravacao, tocarPasso } from './petAudio.js'
 import { vocalizar } from './petVoz.js'
+import { liberarFoley, pararFoley, pararFoleyDaCena, pedirFoley } from './world/petFoley.js'
 import { EFEITOS, aoMudarMudo, estaMudo, tocarEfeito, usarContexto } from './jogoAudio.js'
 
 let ctx
@@ -17,6 +18,7 @@ export function audioCtx() { return ctx }
 // Desligar este nó também cala contatos de patas já agendados. Religando o
 // som, os novos pedidos ganham uma saída limpa, sem a cauda do som anterior.
 function silenciarPets() {
+  pararFoley()
   encerrarVoz(voz)
   saidaPets?.disconnect()
   saidaPets = null
@@ -53,13 +55,16 @@ function tentarVoz(pedido, usarReserva) {
   if (ctx.state !== 'running') return
   if (!usarReserva && !temGravacao(pedido.especie)) return
   const destino = ctx.createGain()
+  destino.connect(canalPets())
   const opcoes = { humor: pedido.humor, volume: pedido.volume, destino, aoTerminar: () => encerrarVoz(pedido) }
   if (!tocarGravacao(ctx, pedido.especie, opcoes)) {
-    if (!usarReserva) return
+    if (!usarReserva) {
+      destino.disconnect()
+      return
+    }
     vocalizar(ctx, pedido.especie, { ...opcoes, volume: pedido.volume * 0.55 })
   }
   pedido.canal = destino
-  destino.connect(canalPets())
   clearTimeout(pedido.timer)
 }
 
@@ -102,7 +107,13 @@ function tone(freq,duration=.09,type='sine',gain=.035,delay=0){
 }
 // 'pet' recebe espécie[:humor], 'pet-step' recebe espécie e 'step' é do avatar.
 // Nos três casos o volume opcional (0..1) é relativo à mixagem da espécie.
-export function playSound(kind, detail = '', { volume = 1 } = {}) {
+export function playSound(kind, detail = '', { volume = 1, scope } = {}) {
+  if (kind === 'pet-foley-stop') { if (detail) pararFoleyDaCena(detail); else pararFoley(); return }
+  if (kind === 'pet-foley') {
+    const nivel = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1
+    if (pedirFoley(ctx, detail, nivel * (voz ? 0.64 : 1), canalPets, scope)) gestoComVoz = true
+    return
+  }
   if (!ctx || estaMudo()) return
   if (kind === 'pet' || kind === 'pet-step' || kind === 'step') {
     if (document.hidden) return
@@ -147,13 +158,16 @@ export function installSounds() {
   instalado = true
   let preparado = false
   const unlock = (evento) => {
+    if (!evento.isTrusted) return
     if (evento.type === 'pointerdown' || evento.type === 'keydown') gestoComVoz = false
+    const Audio = window.AudioContext || window.webkitAudioContext
+    if (!document.hidden && !estaMudo()) liberarFoley()
     if (!ctx) {
-      const Audio = window.AudioContext || window.webkitAudioContext
       if (!Audio) return
       ctx = new Audio()
       usarContexto(ctx)
       ctx.addEventListener('statechange', () => {
+        if (ctx.state !== 'running') pararFoley()
         if (ctx.state === 'running' && voz) {
           tentarVoz(voz, performance.now() - voz.inicio >= ESPERA_GRAVACAO_MS)
         } else if (ctx.state !== 'running' && (voz?.canal || saidaPets)) {
@@ -176,6 +190,10 @@ export function installSounds() {
   aoMudarMudo(mudo => { if (mudo) silenciarPets() })
   window.addEventListener('storage', () => { if (estaMudo()) silenciarPets() })
   document.addEventListener('visibilitychange', () => { if (document.hidden) silenciarPets() })
+  window.addEventListener('pagehide', silenciarPets)
+  document.addEventListener('freeze', silenciarPets)
+  window.addEventListener('popstate', pararFoley)
+  window.navigation?.addEventListener('navigate', pararFoley)
   document.addEventListener('click', (e) => {
     const respondeu = gestoComVoz
     gestoComVoz = false

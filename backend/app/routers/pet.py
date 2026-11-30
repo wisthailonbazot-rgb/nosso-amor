@@ -98,10 +98,7 @@ def get_pet(db: Session, *, lock: bool = True) -> Pet:
     query = db.query(Pet).order_by(Pet.id)
     pets = (query.with_for_update() if lock else query).all()
     if not pets:  # o seed cria; isto e cinto de seguranca
-        pet = Pet(id=1, name="", species="", appearance_config={}, active=True)
-        db.add(pet)
-        db.flush()
-        return pet
+        pets = pet_care.initialize_empty_household(db)
     for pet in pets:
         if pet.active:
             return pet
@@ -258,9 +255,12 @@ def _log(db: Session, pet: Pet, user: User, action: str, code: str, effect: dict
     return entry
 
 
-def _respond(db: Session, pet: Pet, extra: dict | None = None, *, interaction: PetInteraction | None = None) -> dict:
+def _respond(db: Session, pet: Pet, extra: dict | None = None, *, interaction: PetInteraction | None = None,
+             roster_changed: bool = False) -> dict:
     db.flush()
     body = pet_out(db, pet)
+    if roster_changed:
+        body["household"] = pets_resumo(db)
     if interaction is not None:
         body["interaction"] = {"id": interaction.id, "action": interaction.action}
     db.commit()
@@ -311,7 +311,7 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
                     pet_care.apply_decay(db, outro)
             db.flush()
             body = pet_out(db, pet)
-            response = {"pet": body, "since": report, "pets": pets_resumo(db)}
+            response = {"pet": body, "since": report, "pets": pets_resumo(db), "max_pets": MAX_PETS}
             db.commit()
             if report["mess_born"]:
                 # o outro precisa ver a sujeira aparecer sem recarregar
@@ -396,7 +396,7 @@ def choose(payload: ChooseIn, user: User = Depends(current_user), db: Session = 
             url="/pet",
             kind="pet",
         )
-    return _respond(db, pet)
+    return _respond(db, pet, roster_changed=True)
 
 
 @router.patch("")
@@ -423,11 +423,12 @@ def adopt(payload: AdoptIn, user: User = Depends(current_user), db: Session = De
     """
     if payload.species not in catalog.PET_SPECIES_BY_CODE:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Essa espécie não existe")
-    item = db.query(ShopItem).filter(ShopItem.code == f"pet_especie_{payload.species}").first()
+    _reserve_care(db)
+    atual = get_pet(db)
+    item = db.query(ShopItem).filter(ShopItem.code == f"pet_especie_{payload.species}").with_for_update().first()
     if item is None or owns(db, user, item) < 1:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Adote essa espécie na loja primeiro")
 
-    atual = get_pet(db)
     if not atual.species:
         # Ainda nao escolheram nenhum: a licenca preenche a linha que ja existe,
         # em vez de deixar um bichinho vazio pra sempre no banco.
@@ -467,7 +468,9 @@ def adopt(payload: AdoptIn, user: User = Depends(current_user), db: Session = De
             url="/pet",
             kind="pet",
         )
-    return _respond(db, pet)
+    result = _respond(db, pet, roster_changed=True)
+    publish("inventory", {"code": item.code, "category": item.category})
+    return result
 
 
 @router.post("/{pet_id}/select")
@@ -480,7 +483,7 @@ def select(pet_id: int, user: User = Depends(current_user), db: Session = Depend
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse bichinho não existe")
     pet_care.decay_all(db)
     _ativar(db, pet)
-    return _respond(db, pet)
+    return _respond(db, pet, roster_changed=True)
 
 
 @router.post("/{pet_id}/soltar")
@@ -525,21 +528,19 @@ def soltar(pet_id: int, user: User = Depends(current_user), db: Session = Depend
     db.query(PetInteraction).filter(PetInteraction.pet_id == pet.id).delete()
     db.delete(pet)
     db.flush()
-    return _respond(db, get_pet(db), {"soltou": nome})
+    return _respond(db, get_pet(db), {"soltou": nome}, roster_changed=True)
 
 
 @router.post("/move")
-def move(payload: MoveIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    """Leva o bichinho pra outro comodo. Ele passa a sujar LA."""
-    pet = get_pet(db)
-    if not pet.species:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Escolham o bichinho primeiro")
+def move(payload: MoveIn, user: User = Depends(current_user), db: Session = Depends(get_db),
+         pet_id: int | None = None) -> dict:
+    """Leva o bichinho que a pessoa viu para o cômodo escolhido."""
+    pet = _require_pet(db, pet_id)
     room = db.query(Room).filter(Room.code == payload.room_code).first()
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse cômodo não existe")
     if not room.unlocked:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{room.name} ainda está trancado")
-    pet_care.apply_decay(db, pet)
     pet.room_code = room.code
     return _respond(db, pet)
 

@@ -1,0 +1,7 @@
+.fixture-controls {display:flex;flex-wrap:wrap;gap:8px;margin:9px 0 4px;}
+.fixture-controls button {display:inline-flex;align-items:center;gap:7px;padding:6px 10px;min-height:42px;background:var(--cream);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:none;font-size:.82rem;font-weight:800;}
+.fixture-position {display:inline-flex;align-items:center;gap:4px;font-size:.72rem;font-weight:650;color:#635b50;}
+.fixture-position::before {content:'';width:.46rem;height:.46rem;border-radius:50%;background:#a9a195;}
+.fixture-controls button[aria-pressed="true"] {border-color:#7b947a;background:#e6eee2;}
+.fixture-controls button[aria-pressed="true"] .fixture-position {color:#39533a;}
+.fixture-controls button[aria-pressed="true"] .fixture-position::before {background:#4e7951;}

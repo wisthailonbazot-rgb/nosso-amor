@@ -41,6 +41,10 @@ export function makeLotFloor(plan, metrics, fullWalls=false) {
   for (const room of plan.rooms) {
     const [x,y] = project(room.x, room.y, 0, metrics.origin)
     drawFloor(p, room.w, room.h, {x,y}, room.floor || (room.outdoor ? 'grama' : 'padrao'))
+    for(const tile of room.tiles || []) {
+      const [tx,ty]=project(room.x+tile.col,room.y+tile.row,0,metrics.origin)
+      drawFloor(p,1,1,{x:tx,y:ty},tile.material)
+    }
   }
   for (const d of plan.doors.filter((d) => d.exterior)) {
     for (const [x,y] of [d.before,d.after]) {
@@ -51,6 +55,21 @@ export function makeLotFloor(plan, metrics, fullWalls=false) {
   // Paredes são fundo estático. Rodapés ficam sob os móveis; assim nunca
   // atravessam sofá, cama ou item sendo arrastado.
   for(const edge of [...plan.edges].sort((a,b)=>(a.x+a.y)-(b.x+b.y)))drawLotEdge(p,edge,metrics.origin,fullWalls)
+  for(const room of plan.rooms)for(const part of room.partitions || []) {
+    const v=part.axis==='v', x=room.x+part.col, y=room.y+part.row
+    const beam=(offset,length,height,color,z=0)=>block(p,metrics.origin,color,
+      x+(v ? -.055 : offset),y+(v ? offset : -.055),v ? .11 : length,v ? length : .11,height,z)
+    const h=part.height==='half' ? (fullWalls ? .92 : .25) : (fullWalls ? 1.85 : .38)
+    if(part.kind==='wall')beam(0,1,h,'#cbbca6')
+    else {
+      beam(0,.11,h,'#98775c');beam(.89,.11,h,'#98775c')
+      if(part.kind==='window') {
+        beam(.11,.78,h*.4,'#b5a18c')
+        beam(.11,.78,h*.36,'#afc8c8',h*.4)
+      }
+      if(fullWalls)beam(.11,.78,.12,'#98775c',h-.12)
+    }
+  }
   // Arbustos e flores fora da área decorável dão contorno sem disputar espaço.
   for(const [x,y,c] of [[2,14,'#628e50'],[4,16,'#6e9d59'],[31,5,'#628e50'],[33,7,'#729f58'],[3,24,'#648f50'],[31,24,'#6b9852']]) {
     block(p,metrics.origin,c,x+.15,y+.15,.7,.7,.45)

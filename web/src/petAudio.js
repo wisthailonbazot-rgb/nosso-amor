@@ -21,26 +21,60 @@ export const GRAVACOES = {
 
 export const PASSOS = [1, 2, 3, 4].map((n) => `/sons/bichos/passo-${n}.ogg`)
 
+const tomadas = new Set([...Object.values(GRAVACOES).flat(), ...PASSOS])
+const oggIncompativel = new Set()
+let aceitaVorbis
+
+function prefereMp3(caminho) {
+  if (!tomadas.has(caminho)) return false
+  if (aceitaVorbis === undefined) {
+    const audio = globalThis.document?.createElement?.('audio')
+    aceitaVorbis = audio?.canPlayType?.('audio/ogg; codecs="vorbis"') !== ''
+  }
+  return !aceitaVorbis || oggIncompativel.has(caminho)
+}
+
+async function baixarBytes(url) {
+  const resposta = await fetch(url, { cache: 'force-cache' })
+  if (!resposta.ok) throw new Error(String(resposta.status))
+  return resposta.arrayBuffer()
+}
+
+function decodificar(ctx, bytes) {
+  // Safari antigo usa callbacks. Também trate a Promise dos motores modernos.
+  return new Promise((resolve, reject) => {
+    ctx.decodeAudioData(bytes, resolve, reject)?.catch?.(reject)
+  })
+}
+
+async function carregarTomada(ctx, caminho) {
+  const mp3 = caminho.replace(/\.ogg$/, '.mp3')
+  if (prefereMp3(caminho)) return decodificar(ctx, await baixarBytes(mp3))
+  // Uma falha de HTTP ou na leitura do corpo segue direto para a reserva.
+  const bytes = await baixarBytes(caminho)
+  try {
+    return await decodificar(ctx, bytes)
+  } catch (erro) {
+    // WebKit antigo pode indicar formato inválido pelo callback sem motivo.
+    const falhaDeFormato = erro == null || erro.name === 'EncodingError' || erro.name === 'NotSupportedError'
+    if (!falhaDeFormato || !tomadas.has(caminho) || ctx.state === 'closed' || ctx.state === 'interrupted') throw erro
+    oggIncompativel.add(caminho)
+    return decodificar(ctx, await baixarBytes(mp3))
+  }
+}
+
 // Uma falha de rede pode passar quando o aparelho volta à rede. O intervalo
-// também evita tentar decodificar Ogg a cada passo num navegador sem o codec.
+// também evita repetir um download falho a cada passo do animal.
 const prontos = new Map()
 const emCarga = new Map()
 const tentarDepois = new Map()
 const rodizios = new Map()
 
-function carregar(ctx, caminho) {
+export function carregarAudioPet(ctx, caminho, { tentarAgora = false } = {}) {
   if (prontos.has(caminho)) return prontos.get(caminho)
   if (emCarga.has(caminho)) return emCarga.get(caminho)
-  if (performance.now() < (tentarDepois.get(caminho) || 0)) return null
-  const pedido = fetch(caminho, { cache: 'force-cache' })
-    .then(res => {
-      if (!res.ok) throw new Error(String(res.status))
-      return res.arrayBuffer()
-    })
-    .then(bytes => new Promise((resolve, reject) => {
-      // A assinatura com callbacks também funciona no Web Audio antigo.
-      ctx.decodeAudioData(bytes, resolve, reject)
-    }))
+  if (!tentarAgora && performance.now() < (tentarDepois.get(caminho) || 0)) return null
+  const pedido = carregarTomada(ctx, caminho)
     .then(buffer => {
       prontos.set(caminho, buffer)
       tentarDepois.delete(caminho)
@@ -57,13 +91,13 @@ function carregar(ctx, caminho) {
 
 export async function carregarVoz(ctx, especie) {
   if (!ctx || !Array.isArray(GRAVACOES[especie])) return null
-  const audios = (await Promise.all(GRAVACOES[especie].map(path => carregar(ctx, path)))).filter(Boolean)
+  const audios = (await Promise.all(GRAVACOES[especie].map(path => carregarAudioPet(ctx, path)))).filter(Boolean)
   return audios.length ? audios : null
 }
 
 export async function carregarPassos(ctx) {
   if (!ctx) return []
-  return (await Promise.all(PASSOS.map(path => carregar(ctx, path)))).filter(Boolean)
+  return (await Promise.all(PASSOS.map(path => carregarAudioPet(ctx, path)))).filter(Boolean)
 }
 
 export function temGravacao(especie) {

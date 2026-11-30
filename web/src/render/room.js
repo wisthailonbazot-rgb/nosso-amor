@@ -14,6 +14,9 @@ import { animacaoNaCasa } from './petAnimation'
 export const WALL_HEIGHT = 3 // em unidades de altura
 
 export const FLOOR_STYLES = {
+  saibro: { base:'#bc8763',alt:'#c39169',line:'#a97959',plank:false },
+  seixo: { base:'#b2afa3',alt:'#a5a397',line:'#87867d',plank:false },
+  ladrilho: { base:'#89a29a',alt:'#e2d8bc',line:'#718981',plank:false },
   madeira: { base: '#b07a4e', alt: '#a06f45', line: '#7d5232', plank: true },
   ceramica: { base: '#e3ded4', alt: '#d8d2c6', line: '#bdb5a6', plank: false },
   tapete: { base: '#b45f8a', alt: '#a9537f', line: '#8c4268', plank: false },

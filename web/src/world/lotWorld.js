@@ -1,0 +1,244 @@
+import {
+  ACESFilmicToneMapping, Group, PCFShadowMap, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
+} from 'three'
+import { cellKey } from '../render/housePlan.js'
+import { createLotFurniture } from './lotFurniture.js'
+import { createFurnitureLibrary } from './furniture3d.js'
+import { createLotArchitecture } from './lotArchitecture.js'
+import { createPetModel } from './petModel3d.js'
+import { createLotCamera } from './lotCamera.js'
+import { createLotLighting, localLightPeriod } from './lotLighting.js'
+import { createLotMarkers } from './lotMarkers.js'
+import { createFixtureEffects } from './lotFixtureEffects.js'
+import {createResidentTraffic} from './lotTraffic.js'
+import {createSceneFoley} from './sceneFoley.js'
+
+function shellKey(plan,walls) {
+  return JSON.stringify([walls,plan.cols,plan.rows,
+    plan.rooms.map(r=>[r.code,r.x,r.y,r.w,r.h,r.floor,r.wall]),plan.doors.map(d=>d.key)])
+}
+
+export function createLotWorld(canvas,{onFailure}) {
+  const renderer=new WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'default'})
+  renderer.outputColorSpace=SRGBColorSpace
+  renderer.toneMapping=ACESFilmicToneMapping
+  renderer.toneMappingExposure=1.0
+  renderer.shadowMap.enabled=true
+  renderer.shadowMap.autoUpdate=false
+  renderer.shadowMap.type=PCFShadowMap
+  const scene=new Scene(), view=createLotCamera(), light=createLotLighting(scene)
+  const furniture=createFurnitureLibrary({cancellable:true}), markers=createLotMarkers(), fixtures=createFixtureEffects(scene)
+  const home=new Group(),movables=new Group(),animals=new Group()
+  scene.add(home,movables,animals,markers.root)
+  light.setPeriod(localLightPeriod())
+  const residents=new Map(),traffic=createResidentTraffic()
+  const foley=createSceneFoley(canvas)
+  const projected=new Vector3()
+  function inFrame(walk) {
+    projected.set(walk.x,.35,walk.z).project(view.camera)
+    return Math.abs(projected.x)<=1 && Math.abs(projected.y)<=1
+  }
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
+  let state=null,structure=null,geometryKey='',tilesKey='',partitionsKey='',lastRoom='',quarter=0,walls=false
+  let visible=true,dead=false,following=false,overview=false
+  let raf=0,lastFrame=0,nextPaint=0,clock=0,pixelRatio=1.75,size=[1,1]
+  let frameWindow=0,slowFrames=0,lastShadow=-1,refreshShadow=true
+
+  function resize(w,h) {
+    size=[w,h]
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,pixelRatio))
+    renderer.setSize(Math.max(1,w),Math.max(1,h),false)
+    view.resize(w,h)
+  }
+  function makeShell() {
+    const key=shellKey(state.plan,walls)
+    const tileKey=JSON.stringify(state.plan.rooms.map(r=>r.tiles || []))
+    const partitions=JSON.stringify(state.plan.rooms.map(r=>r.partitions || []))
+    if(key!==geometryKey){
+      refreshShadow=true
+      structure?.root.removeFromParent()
+      structure?.dispose()
+      structure=createLotArchitecture(state.plan,{fullWalls:walls,viewQuarter:quarter})
+      home.add(structure.root)
+      geometryKey=key
+      tilesKey=''
+      partitionsKey=''
+    }
+    if(partitions!==partitionsKey){
+      structure.setPartitions?.(state.plan.rooms)
+      refreshShadow=true
+      partitionsKey=partitions
+    }
+    if(tileKey!==tilesKey) {
+      structure.setTiles?.(state.plan.rooms)
+      tilesKey=tileKey
+    }
+  }
+  const models=createLotFurniture({library:furniture,parent:movables,place,
+    onChange:()=>{refreshShadow=true},onStatus:status=>state?.onModelStatus?.(status)})
+  const setItems=models.setItems
+  function place(entry) {
+    if(!entry.root)return
+    const {root,item,room}=entry
+    root.position.set(room.x+item.col+item.w/2,0,room.y+item.row+item.d/2)
+    if(root.userData.wallMount)root.position.add(root.userData.wallMount)
+    root.userData.lotHit={kind:'item',room,item}
+  }
+  function setResidents() {
+    const keep=new Set()
+    for(const pet of state.pets) {
+      if(!pet.species)continue
+      keep.add(pet.id)
+      let entry=residents.get(pet.id)
+      if(!entry || entry.species!==pet.species){
+        if(entry){entry.model.root.removeFromParent();entry.model.dispose()}
+        const model=createPetModel(pet,{detail:'scene'})
+        entry={species:pet.species,model,pet}
+        residents.set(pet.id,entry);animals.add(model.root)
+      }
+      entry.pet=pet
+      entry.model.root.userData.lotHit={kind:'pet',pet}
+    }
+    for(const [id,e] of residents)if(!keep.has(id)){
+      e.model.root.removeFromParent();e.model.dispose();residents.delete(id)
+    }
+  }
+  function setState(next) {
+    if(next.editing || next.activeRoom?.code!==state?.activeRoom?.code ||
+      next.pets.find(p=>p.active)?.id!==state?.pets.find(p=>p.active)?.id) foley.setTarget(null)
+    const roomChanged=state?.activeRoom?.code!==next.activeRoom?.code
+    const changed=state?.plan!==next.plan
+    state=next
+    if(changed){
+      setItems(next.plan,overview && !roomChanged?null:next.activeRoom?.code ?? null)
+      makeShell()
+      const settings=Object.fromEntries(next.plan.rooms.map(room=>[room.code,Object.fromEntries(
+        Object.entries(room.ambience || {}).map(([key,switchState])=>[key,switchState.enabled]),
+      )]))
+      fixtures.setState(next.plan.rooms,settings)
+      refreshShadow=true
+    }
+    if(roomChanged && !changed)models.setFocus(next.activeRoom?.code ?? null)
+    setResidents()
+    markers.update(state)
+    const active=state.plan.byCode.get(state.activeRoom?.code)
+    const selected=state.activeRoom?.code || 'lote'
+    if(selected!==lastRoom){
+      lastRoom=selected
+      following=false;overview=!state.activeRoom
+      view.frame(active || state.activeRoom,state.plan)
+    }
+  }
+  function setOverview(all=false) {
+    if(!state)return
+    following=false;overview=all
+    models.setFocus(all?null:state.activeRoom?.code ?? null)
+    view.frame(all ? null : state.activeRoom,state.plan)
+  }
+  function setFollowing(enabled) {
+    following=enabled
+    if(following && overview){setOverview(false);following=true}
+  }
+  function render(now) {
+    if(dead || !visible || document.hidden)return
+    raf=requestAnimationFrame(render)
+    if(!state || now+.75<nextPaint)return
+    const interval=1000/30
+    nextPaint=!nextPaint || now-nextPaint>interval*2 ? now+interval : nextPaint+interval
+    const elapsed=lastFrame ? now-lastFrame : 33
+    const dt=Math.min(.1,elapsed/1000)
+    lastFrame=now;clock+=dt
+    try {
+      structure?.update(clock,reduced.matches)
+      const walkers=traffic.update(state.plan,state.pets,{now:clock,dt,editing:state.editing,routines:state.routines,
+        audibleRoom:state.activeRoom?.code ?? null,inFrame,onAudibleTarget:foley.setTarget,onFoley:foley.play,
+        onStep:species=>window.casalSound?.('pet-step',species)})
+      for(const {model,pet} of residents.values()){
+        const walk=walkers.get(pet.id)
+        model.root.visible=!!walk
+        if(!walk)continue
+        const {restBlend,restSpot,x,z}=walk
+        if(restBlend>0 && restSpot){
+          const lift=.10*Math.sin(restBlend*Math.PI)
+          model.root.position.set(x+(restSpot.x-x)*restBlend,restSpot.y*restBlend+lift,z+(restSpot.z-z)*restBlend)
+        } else model.root.position.set(x,0,z)
+        model.root.rotation.y=walk.yaw
+        model.update(pet,walk.action,clock,dt,reduced.matches)
+        if(following && (pet.active || residents.size===1))view.track(walk.x,walk.z,dt)
+      }
+      markers.animate(clock)
+      fixtures.update(clock,reduced.matches,state.activeRoom?.code)
+      const projectionChanged=light.frame(view.center,view.span)
+      if(refreshShadow || projectionChanged || clock-lastShadow>=.085){
+        renderer.shadowMap.needsUpdate=true;lastShadow=clock;refreshShadow=false
+      }
+      renderer.render(scene,view.camera)
+      if(!canvas.dataset.ready)canvas.dataset.ready='true'
+      // Below ~18 fps for a sustained interval, lower fill cost while keeping
+      // the same camera, models and picking coordinates.
+      frameWindow++
+      if(elapsed>56)slowFrames++
+      if(frameWindow>=60){
+        if(slowFrames>38 && pixelRatio>.85){pixelRatio=Math.max(.85,pixelRatio-.25);resize(...size)}
+        frameWindow=0;slowFrames=0
+      }
+    } catch(error) { stop();onFailure(error) }
+  }
+  function stop(){cancelAnimationFrame(raf);raf=0;lastFrame=0;nextPaint=0}
+  function resume(){stop();if(visible && !document.hidden && !dead)raf=requestAnimationFrame(render)}
+  function inView(value){visible=value;resume()}
+  function floorAt(x,y){
+    const point=view.pointOnFloor(x,y)
+    if(!point || !state)return null
+    const gx=Math.floor(point.x),gz=Math.floor(point.z),room=state.plan.byCode.get(state.plan.cells.get(cellKey(gx,gz)))
+    if(!room || gx<room.x || gx>=room.x+room.w || gz<room.y || gz>=room.y+room.h)return null
+    return {roomCode:room.code,col:gx-room.x,row:gz-room.y}
+  }
+  function hitAt(x,y) {
+    const result=view.pick(x,y,[...animals.children,...movables.children,...markers.pickables()].filter(o=>o.visible))
+    let object=result?.object
+    while(object && !object.userData.lotHit)object=object.parent
+    if(!object)return null
+    const hit=object.userData.lotHit
+    if(hit.kind!=='item')return hit
+    const {room,item}=hit
+    return {...hit,tile:{roomCode:room.code,
+      col:Math.max(item.col,Math.min(item.col+item.w-1,Math.floor(result.point.x-room.x))),
+      row:Math.max(item.row,Math.min(item.row+item.d-1,Math.floor(result.point.z-room.y)))}}
+  }
+  const observer=new ResizeObserver(entries=>{
+    const r=entries[0].contentRect
+    if(r.width && r.height)resize(r.width,r.height)
+  })
+  observer.observe(canvas)
+  const intersection=window.IntersectionObserver ? new IntersectionObserver(entries=>inView(entries[0].isIntersecting)) : null
+  intersection?.observe(canvas)
+  const lost=event=>{event.preventDefault();if(!dead){stop();onFailure(new Error('Contexto gráfico interrompido'))}}
+  canvas.addEventListener('webglcontextlost',lost)
+  document.addEventListener('visibilitychange',resume)
+  function dispose(){
+    foley.dispose()
+    dead=true;stop();observer.disconnect();intersection?.disconnect()
+    canvas.removeEventListener('webglcontextlost',lost);document.removeEventListener('visibilitychange',resume)
+    for(const e of residents.values()){e.model.root.removeFromParent();e.model.dispose()}
+    fixtures.dispose()
+    models.dispose()
+    structure?.dispose();furniture.dispose();markers.dispose();light.dispose()
+    renderer.dispose()
+    // React StrictMode mounts twice. Release this context explicitly so repeated
+    // visits also stay inside the WebGL context quota on Safari.
+    renderer.forceContextLoss()
+  }
+  resume()
+  return {
+    setState,setOverview,setFollowing,floorAt,hitAt,reloadModels:models.retry,
+    floorPoint:(x,y)=>view.pointOnFloor(x,y),
+    pan:(a,b)=>{following=false;view.pan(a,b)},
+    zoom:(factor,x,y)=>view.zoom(factor,x,y),
+    rotate:step=>{quarter=view.rotate(step);structure?.setViewQuarter(quarter);refreshShadow=true;return quarter},
+    walls:high=>{walls=high;if(state)makeShell()},
+    period:key=>{light.setPeriod(key);refreshShadow=true},
+    pulse:(x,z)=>markers.pulse(x,z,clock),
+    dispose,
+  }
+}

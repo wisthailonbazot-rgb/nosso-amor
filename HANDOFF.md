@@ -30,15 +30,15 @@ convite, sem pareamento, sem cobrança.
 | Notificação (Web Push) + tela de diagnóstico do aparelho | pronto no código, **falta confirmar no iPhone dela** |
 | Carteira, check-in com sequência, extrato auditável | pronto |
 | Tarefas única/diária/semanal, com desfazer | pronto |
-| Loja (avatar/casa/bichinho), inventário, consumo | pronto |
+| Loja e inventário | Compras de 1 a 20 unidades, visualização dos móveis em 3D e adoção de até quatro moradores |
 | Avatar: 8 camadas, 48 peças, posse validada no servidor | pronto |
 | Ciclo: registro, calendário, previsão com fonte clínica, privacidade | pronto |
-| Chat: texto, emoji, foto, 24 figurinhas, áudio, visto, responder | pronto |
+| Chat | Texto, emojis, foto na hora ou da galeria, vídeo, figurinhas, áudio, visto e resposta |
 | Toques de saudade, datas importantes, mural de momentos | pronto |
-| Motor de pixel isométrico + casa editável | pronto; vários cômodos, terreno e rua frontal |
-| Bichinho | pronto; cuidados, casa e um jogo |
+| Casa e construção | Lote 3D em Three.js, planta 2D editável, cinco cômodos, 61 móveis, pisos, divisórias e projetos por nome |
+| Bichinho | Seis espécies articuladas, jardim com câmera de perto, cuidados, brincadeira de buscar e atividades com os móveis |
 | Minigames | Bolinha, corrida, memória, **batalha naval** e **Cozinha do Amor** (sozinho ou a dois) |
-| Mapa do bairro | não começou; terreno da casa e rua frontal já prontos |
+| Mapa do bairro | Cidade em 3D, mapa 2D, trânsito, pedestres e passeios pelos destinos com registro no caderno do animal |
 
 ---
 
@@ -211,7 +211,8 @@ app-casal/
         ├── petVoz.js             ← a VOZ de cada espécie, sintetizada
         │                            (harmônico + ruído + formantes)
         ├── lib/dates.js          ← irmão do clock.py, do lado do app
-        ├── render/               ← motor de pixel art (nada é arquivo de imagem)
+        ├── world/                ← cenas Three.js da casa, bairro, animais e minijogos
+        ├── render/               ← projeção, planta, navegação e desenho 2D de reserva
         │   ├── pixel.js          ← rasterização própria (borda dura, sem suavizar)
         │   ├── iso.js            ← projeção 2:1, bloco isométrico, ordem de desenho
         │   ├── furniture.js      ← 30 móveis: cada um compõe blocos
@@ -4400,3 +4401,32 @@ Validação em banco descartável e perfis separados:
 - APK local `releases/NossoApp-casal-1.1-android.apk`, versão 1.1, código 2, com o mesmo certificado do APK anterior. Testes móveis desta rodada foram feitos em navegador emulado. Permissões do sistema, áudio no alto-falante e rede da operadora nos aparelhos do casal ainda dependem de teste físico.
 
 A publicação `x4fc6pagzhju535xdmuqfzbq` do commit `c676126` concluiu saudável. Os dois domínios responderam HTTP 200, serviram `casal-v12` e aceitaram a origem do APK. Os hashes SHA-256 do JavaScript `index-C7EIP_aa.js` e do CSS públicos coincidiram com os do build testado. Dois editores simultâneos em sessões de navegador também confirmaram o aviso de conflito e o carregamento da revisão salva ao cancelar.
+
+### 9.42 Reformulação da casa, cidade e animais em 3D (30/11/2026)
+
+O dono aprovou uma direção mais realista para o jogo. A casa, a cidade, o jardim do bichinho e os dois minijogos com animais usam Three.js 0.187.0. O jogo carrega os módulos gráficos quando a pessoa entra na respectiva tela. O ciclo e o chat continuam acessíveis pela interface habitual. A planta 2D também permite decorar e interagir quando o aparelho perde o contexto gráfico.
+
+A planta aprovada na seção 9.41 continua sendo a fonte de coordenadas, portas e rotações. O catálogo tem 61 GLBs e 61 miniaturas transparentes. Vinte e nove peças aproveitam modelos do Furniture Kit que o dono forneceu. As demais têm modelagem própria. A sala de exposição permite examinar qualquer peça em oito ângulos. A origem dos modelos e das texturas consta em [Recursos dos móveis](web/public/modelos/moveis/RECURSOS.md) e [Materiais do lote](web/src/world/lotMaterialsAssets/CREDITOS.md).
+
+- Em **Casa → Reformar**, dá para pintar o piso, desenhar divisórias com janelas e portas e guardar projetos pelo nome. Abrir um projeto cria um rascunho comparável com a decoração salva. Salvar verifica estoque, passagem e revisão. Um cômodo fechado mostra seu perímetro na posição onde será aberto.
+- Luminárias e velas respondem ao interruptor de iluminação. A fonte e a vitrola têm movimento e áudio. Os dois perfis recebem o mesmo estado. Cada telefone libera sua escuta por gesto. A revisão de cada interruptor é independente da revisão da decoração.
+- Os seis animais têm esqueleto, poses, retratos e proporções de crescimento. No jardim entram os detalhes para ver de perto. Na casa e na cidade a geometria é reduzida para a distância da câmera. Os moradores ocupam células distintas, reservam a passagem nas portas e procuram móveis segundo o estado de cada um.
+- Companhia, descanso, treinamento e busca ligam o bichinho aos móveis e ao vínculo com o casal. A brincadeira **Rolar bolinha** registra cada uma das três devoluções no servidor. Os dois perfis podem acompanhar o progresso. O passeio atravessa o bairro pelas calçadas, chega ao destino escolhido e registra a descoberta no caderno do animal ao voltar para casa.
+- Passos, carinhos, água, folhas e brinquedos têm sons associados ao movimento. As gravações, seus autores, os recortes e a música original da vitrola estão em [Créditos de áudio](web/public/sons/CREDITOS.md).
+- A loja vende de 1 a 20 unidades de móveis e consumíveis por pedido. Cada tentativa da interface tem um identificador no extrato. Se a resposta se perder, **Retomar compra** recupera o recibo inclusive após reabrir a aba. Compras simultâneas usam travas no estoque e na carteira. Uma licença pode trazer outro animal da mesma espécie. O limite continua sendo de quatro moradores. A loja e a fila de animais recebem a atualização do parceiro.
+
+Os dados de construções, rotinas e passeios ficam no banco existente. Os novos registros referenciam o cômodo e o animal por ID. Começar uma brincadeira, voltar do passeio ou abrir um projeto usa os endpoints das rotas `pet_recreation`, `pet_routines` e `house_designs`. Para uma bancada descartável, os testes aceitam `HOUSE_TEST_POSTGRES_URL` e criam bancos individuais.
+
+Uma bancada gravou a casa com o código anterior, girou cinco móveis em dois cômodos, adotou um coelho e gravou uma mensagem no chat. O código novo abriu o mesmo banco duas vezes. IDs, coordenadas, giros, portas, inventário, saldo, dados do animal e mensagem coincidiram com o registro anterior.
+
+A recuperação de abertura distingue falha da entrada do app e falha de recurso dentro de uma tela montada. Uma foto ou folha de estilo indisponível durante a decoração já fez a página inteira recarregar e perder o filtro da loja. O teste com troca real de service worker cobre v12 → v13, entrada em HTTP 503 com e sem cache, preservação da rota e retomada de uma tela carregada sob demanda.
+
+O jardim oferece **Ver de perto** e **Ver corpo inteiro**. A câmera acompanha os olhos. A bolinha volta à vista de corpo inteiro para manter a trajetória visível. O miado aprovado e as outras quinze tomadas originais de vozes e passos continuam com os mesmos bytes Ogg. Cada uma ganhou uma cópia MP3. O jogo escolhe o formato anunciado pelo navegador e pode recuperar uma tomada que falhou na decodificação.
+
+A fila de modelos prioriza o cômodo selecionado e compartilha os pedidos de um móvel repetido. Num Chrome de computador a 390 px, com 1,5 Mb/s, 220 ms de latência, cache frio e 44 peças, o sofá surgiu em 12,73 s. Ao selecionar o quarto, a cama apareceu em 8,07 s. A carga integral do lote levou 31,09 s. Se um arquivo falhar, só aquele móvel usa o modelo leve até o próximo pedido.
+
+A atualização da tabela de animais respeita os IDs existentes e os já reservados no PostgreSQL. Uma instalação antiga com moradores em 7 e 41 recebeu o próximo em 42. As sete suítes de construção, edição concorrente, rotinas, recreação, interruptores, compras e migrações passaram nos 44 casos em PostgreSQL 18.4 descartável. O smoke passou nas 937 verificações. A suíte SQLite executou 40 casos com sucesso e reservou sete específicos de sequências para o PostgreSQL. A suíte principal da web passou nos 82 testes.
+
+O pacote de entrega é `releases/NossoApp-casal-1.2-android.apk`, código 3, com o mesmo certificado da versão 1.1. Os 295 arquivos embarcados coincidiram byte a byte com o build Android. O hash SHA-256 do arquivo de entrega é `75757d92d3180ad40ff832df57f1e8354df7c0e16b463e4099121a6a5495c005`.
+
+O APK 1.2 foi instalado por cima da versão 1.0 em um Galaxy S24 físico (SM-S921B). A Activity abriu e a interface ocupou 411 × 891 px CSS. Uma medição durante o uso do dono contou 241 quadros WebGL na cidade em oito segundos. Na revisão final, as amostras de oito segundos renderizaram 240 quadros no jardim de corpo inteiro, 240 na câmera de perto, 240 na casa e 241 na cidade. O percentil 95 do intervalo entre quadros foi de 34 ms na casa e 33 ms nas demais cenas. O APK instalado no aparelho tem o mesmo hash do arquivo de entrega. A reprodução entre iPhone e Android também foi conferida com uma gravação AAC de 4,01 s feita em simulador iOS e entregue pelo chat a um segundo perfil em Chrome. Permissão de microfone e rede da operadora no iPhone físico continuam pendentes.

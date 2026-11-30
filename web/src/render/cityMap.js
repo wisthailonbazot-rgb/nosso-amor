@@ -7,7 +7,7 @@ export const CITY_PLACES = [
   { code: 'petshop', name: 'Pet shop', hint: 'Cuidar e brincar com a família', route: '/pet', x: 2, y: 12, w: 4, d: 3, door: [6, 12], color: '#79b899', roof: '#3d7d64' },
   { code: 'mercado', name: 'Shopping do Coração', hint: 'Móveis, roupas e itens do pet', route: '/loja?tab=house', x: 14, y: 11, w: 5, d: 4, door: [14, 10], color: '#e8ba62', roof: '#a16b35' },
   { code: 'praca', name: 'Praça do casal', hint: 'Momentos e lembranças', route: '/momentos', x: 15, y: 6, w: 5, d: 3, door: [14, 7], color: '#70af78', roof: '#437e4b', outdoor: true },
-  { code: 'missoes', name: 'Central de missões', hint: 'Tarefas que rendem Corações', route: '/tarefas', x: 7, y: 1, w: 3, d: 4, door: [10, 5], color: '#74a7c9', roof: '#406987' },
+  { code: 'missoes', name: 'Central de missões', hint: 'Tarefas que rendem Corações', route: '/tarefas', x: 7, y: 1, w: 3, d: 4, door: [9, 5], color: '#74a7c9', roof: '#406987' },
 ]
 
 const key = (x, y) => `${x},${y}`
@@ -23,17 +23,15 @@ function line(cells, from, to) {
 
 export function cityWalkableSet() {
   const cells = new Set()
-  // Duas pistas em cruz. O avatar anda no asfalto e nos caminhos dos lotes.
-  for (let x = 0; x < CITY_COLS; x++) for (const y of [8, 9]) cells.add(key(x, y))
-  for (let y = 0; y < CITY_ROWS; y++) for (const x of [10, 11]) cells.add(key(x, y))
-  for (const place of CITY_PLACES) {
-    const junction = Math.abs(place.door[0] - 10) < Math.abs(place.door[1] - 8)
-      ? [place.door[0], place.door[1] < 8 ? 8 : 9]
-      : [place.door[0] < 10 ? 10 : 11, place.door[1]]
-    line(cells, place.door, junction)
+  // Follow the four pavements. The stripes at the intersection are the only
+  // places where a pedestrian needs to enter either lane of vehicle traffic.
+  for(let x=0;x<CITY_COLS;x++)for(const z of [7,10])cells.add(key(x,z))
+  for(let z=0;z<CITY_ROWS;z++)for(const x of [9,12]){
+    const place=cityPlaceAt(x,z)
+    if(!place || place.outdoor)cells.add(key(x,z))
   }
-  // Passeio da praça, para ela ser um lugar e não só um botão.
-  for (let x = 15; x <= 19; x++) cells.add(key(x, 7))
+  const entrances={casa:[7,7],fliperama:[13,7],petshop:[6,10],mercado:[14,10],praca:[14,7],missoes:[9,5]}
+  for(const place of CITY_PLACES)line(cells,place.door,entrances[place.code])
   return cells
 }
 

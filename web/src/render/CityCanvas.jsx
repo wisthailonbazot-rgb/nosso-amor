@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import {drawPet} from './PetCanvas'
+import {sampleWalk} from '../world/cityWalkMotion'
+import {createCityPetStop,createCityStopFoley} from '../world/cityPetStop'
+import {createSceneFoley} from '../world/sceneFoley'
 
 import { drawAvatar } from './avatar'
 import { Painter, shade } from './pixel'
@@ -82,11 +86,15 @@ function pointOnRoute(route, distance) {
   return route[0]
 }
 
-const PARTNER_ROUTE = [[10,10],[10,8],[5,8],[10,8],[10,4],[10,8],[17,8],[10,8],[10,15],[10,10]]
+function pavementLoop(...points) {
+  return points.flatMap((point,i)=>cityPath(point,points[(i+1)%points.length]).slice(0,-1)).concat([points[0]])
+}
+
+const PARTNER_ROUTE=pavementLoop([7,6],[9,5],[13,6],[14,10],[6,12])
 const WALKERS = [
-  { route:[[2,9],[9,9],[11,9],[18,9],[11,9],[2,9]], speed:.00075, phase:1, color:'#7b79b8' },
-  { route:[[11,1],[11,7],[11,9],[11,16],[11,9],[11,1]], speed:.00062, phase:7, color:'#d78362' },
-  { route:[[6,8],[10,8],[10,12],[10,8],[15,8],[10,8],[6,8]], speed:.00058, phase:13, color:'#5c9c7a' },
+  {route:pavementLoop([2,7],[18,7]), speed:.00075, phase:1, color:'#7b79b8'},
+  {route:pavementLoop([12,1],[12,16]), speed:.00062, phase:7, color:'#d78362'},
+  {route:pavementLoop([6,10],[9,14],[15,10]), speed:.00058, phase:13, color:'#5c9c7a'},
 ]
 
 function drawPerson(p, x, y, color, now, seed = 0) {
@@ -194,7 +202,9 @@ function savedPosition() {
   return CITY_START
 }
 
-export default function CityCanvas({ avatar, partnerAvatar, partnerName='' }) {
+export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet,onPlanStop}) {
+  const latest=useRef(null)
+  latest.current={walk,pet}
   const staticRef=useRef(null)
   const movingRef=useRef(null)
   const stateRef=useRef({position:savedPosition(),path:[],step:0,from:null,to:null,started:0,route:''})
@@ -204,12 +214,17 @@ export default function CityCanvas({ avatar, partnerAvatar, partnerName='' }) {
 
   useEffect(()=>{
     const canvas=movingRef.current
+    const foley=createSceneFoley(canvas), stopPose=createCityPetStop(), soundPose=createCityStopFoley(foley)
     const p=new Painter(canvas);p.resize(WIDTH,HEIGHT)
+    const animalCanvas=document.createElement('canvas'),animalPainter=new Painter(animalCanvas)
+    animalPainter.resize(64,54)
     let frame=0, alive=true, reported=false
     const render=(now)=>{
       if(!alive)return
       try {
       const state=stateRef.current
+      const {walk,pet}=latest.current
+      if(walk){state.path=[];state.route='';state.from=null}
       if(state.path.length>1 && state.step<state.path.length-1){
         if(!state.from){state.from=state.path[state.step];state.to=state.path[state.step+1];state.started=now}
         const progress=Math.min(1,(now-state.started)/170)
@@ -250,9 +265,29 @@ export default function CityCanvas({ avatar, partnerAvatar, partnerName='' }) {
           if(partnerName){p.ctx.textAlign='center';p.ctx.font='800 10px "Nunito", sans-serif';p.ctx.fillStyle='#fff8e8';p.ctx.fillText(partnerName,px,py-58+bob)}
         }})
       }
-      const [x,y]=project(state.position[0]+.5,state.position[1]+.5,.06)
-      actors.push({depth:state.position[0]+state.position[1]+.01,draw:()=>{
-        const bob=state.path.length?Math.sin(now/85)*1.4:0
+      const realTime=Date.now()
+      const visit=stopPose(walk,realTime,pet?.species)
+      if(!walk || !pet?.species)soundPose(null,null,'parado')
+      const leader=walk?sampleWalk(walk,realTime):null
+      const col=leader?.x ?? state.position[0]+.5, row=leader?.z ?? state.position[1]+.5
+      if(walk && pet?.species){
+        const follower=sampleWalk(walk,realTime,340)
+        const action=follower.moving ? 'andar' : visit.action
+        soundPose(walk,pet,action)
+        const sideways=follower.moving ? .14 : .32
+        const fx=follower.x+Math.cos(follower.yaw)*sideways,fz=follower.z-Math.sin(follower.yaw)*sideways
+        const [px,py]=project(fx,fz,.05)
+        actors.push({depth:fx+fz-1,draw:()=>{
+          animalPainter.clear()
+          drawPet(animalPainter,{...pet,mood:'feliz',action},now)
+          p.ctx.save();p.ctx.translate(px,py)
+          if(Math.sin(follower.yaw)-Math.cos(follower.yaw)<0)p.ctx.scale(-1,1)
+          p.ctx.drawImage(animalCanvas,-17,-26,34,29);p.ctx.restore()
+        }})
+      }
+      const [x,y]=project(col,row,.06)
+      actors.push({depth:col+row-.99,draw:()=>{
+        const bob=state.path.length || leader?.moving ? Math.sin(now/85)*1.4 : 0
         p.ctx.fillStyle='rgba(45,31,49,.28)';p.ctx.beginPath();p.ctx.ellipse(x,y+2,14,6,0,0,Math.PI*2);p.ctx.fill()
         if(avatar) drawAvatar(p,avatar,x-20,y-55+bob)
         else { p.rect(x-7,y-30,14,25,'#e8879b');p.rect(x-9,y-40,18,14,'#f0c8ad') }
@@ -268,7 +303,7 @@ export default function CityCanvas({ avatar, partnerAvatar, partnerName='' }) {
     // Há navegadores que suspendem requestAnimationFrame fora da aba. Um quadro
     // síncrono impede a camada móvel de nascer vazia até o próximo foco.
     render(performance.now())
-    return()=>{alive=false;cancelAnimationFrame(frame)}
+    return()=>{alive=false;cancelAnimationFrame(frame);foley.dispose()}
   },[avatar,partnerAvatar,partnerName,navigate])
 
   function walkTo(target, route='') {
@@ -284,6 +319,7 @@ export default function CityCanvas({ avatar, partnerAvatar, partnerName='' }) {
     const y=(event.clientY-rect.top)*(HEIGHT/rect.height)
     const cell=unproject(x,y)
     const place=cityPlaceAt(...cell)
+    if(walk){if(place)onPlanStop?.(place.code);return}
     if(place) walkTo(place.door,place.route)
     else walkTo(nearestCityWalkable(...cell))
   }

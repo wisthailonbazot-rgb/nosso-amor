@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { api } from '../api'
 import Icon from '../components/Icon'
+import PetRoutinePanel from '../components/PetRoutinePanel'
 import ItemPreview from '../components/ItemPreview'
-import PetCanvas from '../render/PetCanvas'
 import { drawPet } from '../render/PetCanvas'
 import { corDoCeuAgora } from '../render/petCena'
 import { Painter } from '../render/pixel'
+import PetStage3D from '../world/PetStage3D'
+import { createSceneFoley } from '../world/sceneFoley'
+import { PetStagePlayControls, usePetStagePlay } from '../world/petStagePlaySession'
 import { subscribe } from '../store'
 import './pet-cuidados-compartilhados.css'
 
@@ -40,18 +43,7 @@ function espera(readyAt, now) {
  * um laço por retrato só pra eles respirarem custaria mais bateria do que
  * qualquer coisa que se ganhasse. O da vez continua animado no palco.
  */
-const CHIP = 46
 function PetChip({ dados, ativo, onTrocar, busy }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const p = new Painter(ref.current)
-    p.resize(CHIP, Math.round(CHIP * 108 / 128))
-    p.clear()
-    drawPet(p, {
-      species: dados.species, colors: dados.colors, growth: dados.growth,
-      mood: dados.mood, sick: dados.sick, accessories: {}, action: 'parado',
-    }, 0)
-  }, [dados.species, dados.growth, dados.mood, dados.sick])
   // O pior atributo vira um aviso no retrato: é assim que dá pra ver quem está
   // precisando de você SEM ter que entrar em cada bichinho pra conferir.
   const precisa = dados.sick || dados.worst < 30
@@ -63,11 +55,28 @@ function PetChip({ dados, ativo, onTrocar, busy }) {
       aria-pressed={ativo}
       title={`${dados.name} · nível ${dados.level}${precisa ? ' · precisando de cuidado' : ''}`}
     >
-      <canvas ref={ref} />
+      <SpeciesPortrait species={dados}/>
       <span>{dados.name}</span>
       {precisa && <i aria-label="precisando de cuidado" />}
     </button>
   )
+}
+
+function SpeciesPortrait({ species }) {
+  const code=species.code || species.species
+  const [failedCode,setFailedCode]=useState(null)
+  const missing=failedCode===code
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!missing) return
+    const painter = new Painter(ref.current)
+    painter.resize(160, 135)
+    drawPet(painter, { ...species, species:code, growth:species.growth ?? 0, mood:species.mood || 'feliz' }, 0)
+  }, [missing, species, code])
+  return missing
+    ? <canvas className="pet-species-portrait pixel" ref={ref} aria-hidden="true" />
+    : <img className="pet-species-portrait" alt="" width="320" height="240" decoding="async"
+        src={`/modelos/animais-retratos/${code}.webp`} onError={() => setFailedCode(code)} />
 }
 
 function SpeciesChooser({ species, onChoose, busy }) {
@@ -76,7 +85,7 @@ function SpeciesChooser({ species, onChoose, busy }) {
   const current = species.find((s) => s.code === picked)
   return <>
     <div className="pet-intro card tilt taped"><p className="card-title">Uma decisão pra cuidar juntos</p><h1>Quem vai morar com vocês?</h1><p className="muted">Cada espécie tem seu próprio ritmo. A escolha é permanente para proteger toda a evolução.</p></div>
-    <div className="species-grid">{species.map((s) => <button key={s.code} className={`species-card ${picked === s.code ? 'selected' : ''}`} onClick={() => setPicked(s.code)}><PetCanvas pet={{ ...s, species: s.code, species_name: s.name, stage: 'filhote', mood: 'feliz', accessories: {}, mess_count: 0 }} /><strong>{s.name}</strong><small>{s.tagline}</small></button>)}</div>
+    <div className="species-grid pet-portrait-grid">{species.map((s) => <button key={s.code} className={`species-card ${picked === s.code ? 'selected' : ''}`} aria-pressed={picked === s.code} onClick={() => setPicked(s.code)}><SpeciesPortrait species={s} /><strong>{s.name}</strong><small>{s.tagline}</small></button>)}</div>
     {current && <div className="card pet-traits"><p className="card-title">O ritmo de {current.name}</p><div className="trait-row"><span>Fome</span><i style={{ width: `${Math.min(100, current.traits.hunger / 1.6 * 100)}%` }} /></div><div className="trait-row"><span>Carência</span><i style={{ width: `${Math.min(100, current.traits.happiness / 1.6 * 100)}%` }} /></div><div className="trait-row"><span>Sujeira</span><i style={{ width: `${Math.min(100, current.traits.mess_rate / 1.6 * 100)}%` }} /></div><p className="tiny muted">Barra maior = exige cuidado mais depressa.</p></div>}
     <label className="field"><span>Nome do bichinho</span><input value={name} maxLength={40} placeholder="Como ele vai se chamar?" onChange={(e) => setName(e.target.value)} /></label>
     <button className="btn btn-primary btn-block" disabled={busy || !picked || !name.trim()} onClick={() => onChoose(picked, name.trim())}>Adotar {current?.name}</button>
@@ -94,6 +103,8 @@ export default function Pet() {
   const [scene, setScene] = useState(null)
   const [now, setNow] = useState(Date.now)
   const currentPet = useRef(null)
+  const palcoRef = useRef(null)
+  const sceneAudio = useRef(null)
   const sceneTimer = useRef(null)
   const lastEvent = useRef(new Map())
   const pending = useRef(false)
@@ -110,14 +121,16 @@ export default function Pet() {
     const event = next.interaction
     const key = `${next.id}/${next.born_at}`
     if (event && (lastEvent.current.get(key) || 0) >= event.id) return
-    if (currentPet.current?.id !== next.id) {
+    const samePet=currentPet.current?.id===next.id
+    if (!samePet) {
+      sceneAudio.current?.setTarget(null)
       setScene(null)
       setStatus(null)
     }
     currentPet.current = next
     setPet(next)
     setNow(Date.now())
-    setPets((list) => list.map((p) => p.id === next.id ? {
+    setPets((list) => (next.household || list).map((p) => p.id === next.id ? {
       ...p, name: next.name, level: next.level, growth: next.growth,
       mood: next.mood, sick: next.sick, worst: Math.min(...Object.values(next.stats)),
     } : p))
@@ -125,9 +138,22 @@ export default function Pet() {
     lastEvent.current.set(key, event.id)
     showScene({ petId: next.id, action: event.action, actionKey: event.id })
     const escovou = event.action === 'escovar'
+    if (samePet && escovou) sceneAudio.current?.play(next.species,'escovar')
     setStatus({ kind: 'ok', text: escovou ? `Escovação feita. Higiene de ${next.name}: ${next.stats.hygiene}/100.` : `${next.name} ouviu o chamado!` })
-    window.casalSound?.('pet', `${next.species}:${next.sick ? 'doente' : 'feliz'}`, { volume: escovou ? 0.7 : 1 })
+    if(samePet && sceneAudio.current?.canPlay())
+      window.casalSound?.('pet', `${next.species}:${next.sick ? 'doente' : 'feliz'}`, { volume: escovou ? 0.7 : 1 })
   }, [])
+
+  const play = usePetStagePlay(pet, receivePet, sceneAudio)
+  useLayoutEffect(()=>{
+    if(!pet?.chosen || !palcoRef.current)return
+    const audio=createSceneFoley(palcoRef.current)
+    sceneAudio.current=audio
+    return ()=>{audio.dispose();sceneAudio.current=null}
+  },[pet?.id,pet?.chosen])
+  useLayoutEffect(()=>{
+    sceneAudio.current?.setTarget(play.paused ? null : pet?.id)
+  },[pet?.id,pet?.chosen,play.paused])
 
   async function load() {
     setStatus(null)
@@ -219,7 +245,6 @@ export default function Pet() {
   // O toque simples continua valendo: só vira arrasto depois de o dedo andar uns
   // pixels. Sem essa folga, qualquer tremida no dedo viraria arrasto e o toque
   // deixaria de funcionar — e a rolagem da lista morreria junto.
-  const palcoRef = useRef(null)
   const [arrasto, setArrasto] = useState(null)
   const arrastoRef = useRef(null)
 
@@ -272,7 +297,7 @@ export default function Pet() {
     window.addEventListener('pointercancel', soltar)
   }
 
-  async function act(path, body, label) {
+  async function act(path, body, label, careSound) {
     if (pending.current) return
     pending.current = true
     setBusy(path + (body?.code || '')); setStatus(null)
@@ -282,8 +307,16 @@ export default function Pet() {
       const result = await api.post(`/api/pet/${path}${query}`, body)
       if (!mounted.current || currentPet.current?.id !== target) return
       receivePet(result.pet)
-      if (result.pet.interaction) return
-      if (body?.code) showScene({ petId: target, code: body.code })
+      let contact=careSound
+      if(path==='bathe')contact='agua'
+      if(path==='feed' && result.pet.species==='coelho')contact='roer'
+      if(path==='play' && body?.code==='pet_almofada')contact='deitar'
+      if(contact)sceneAudio.current?.play(result.pet.species,contact)
+      if (result.pet.interaction) return true
+      if (body?.code || path === 'cuddle') showScene({
+        petId: target, code: body?.code, action: path === 'cuddle' ? 'feliz' : undefined,
+        actionKey: performance.now(),
+      })
       setStatus({ kind: 'ok', text: label })
       if (body?.code || path === 'choose') {
         try {
@@ -354,6 +387,7 @@ export default function Pet() {
     const agora = Date.now()
     if (agora - afagoRef.current < 3500) return
     afagoRef.current = agora
+    sceneAudio.current?.play(pet.species,'carinho')
     const descanso = espera(pet.can_cuddle_at, agora)
     if (descanso) setStatus({ kind: 'warn', text: `Carinho recebido. Próximo bônus em ${descanso}.` })
     else await act('cuddle', undefined, `${pet.name} adorou o carinho.`)
@@ -389,12 +423,11 @@ export default function Pet() {
       setStatus({ kind: 'warn', text: option?.blocked || `Aguarde ${motivo} para repetir.` })
       return
     }
-    act(care.path, undefined, `${pet.name} ganhou um carinho.`)
+    return act(care.path, undefined, `${pet.name} ganhou um carinho.`,action==='carinho' ? 'carinho' : null)
   }
   return <>
-    <div className="pet-tela">
+    <div className="pet-tela pet-garden-screen">
     <div className="row between"><div><h1 className="screen-title pet-name">{pet.name}</h1><p className="muted small pet-sub">{pet.species_name} · nível {pet.level} · {pet.stage}</p></div><span className={`pill ${pet.sick ? 'rose' : 'sage'}`}>{MOOD[pet.mood] || pet.mood}</span></div>
-    {status && <p role="status" className={`notice ${status.kind}`}>{status.text}</p>}
     {/* A casa pode ter mais de um bichinho. A fila mostra todos e troca quem
         está na tela — de graça, e sem apagar nada de ninguém. */}
     {pets.length > 1 && (
@@ -450,9 +483,17 @@ export default function Pet() {
       <div
         ref={palcoRef}
         style={{ '--pet-ceu': corDoCeuAgora() }}
-        className={`pet-stage card ${pet.sick ? 'sick' : ''} ${arrasto ? (arrasto.sobre ? 'alvo-aceso' : 'alvo') : ''}`}
+        className={`pet-stage pet-garden-frame card ${pet.sick ? 'sick' : ''} ${arrasto ? (arrasto.sobre ? 'alvo-aceso' : 'alvo') : ''}`}
       >
-        <PetCanvas key={pet.id} pet={stagePet} onPoke={aoAfagar} onCall={() => requestCare('chamar')} arrastando={!!arrasto} preencher />
+        <PetStage3D key={pet.id} pet={stagePet} onPoke={aoAfagar} onCall={() => requestCare('chamar')}
+          arrastando={!!arrasto} playGame={play.game}>
+          <div className="pet-garden-caption">
+            <strong>Jardim da serra</strong>
+            <span role="status" data-kind={status?.kind}>{play.game && !scene && (!status || status.kind === 'ok')
+              ? 'Brincando de buscar' : status?.text || play.feedback || (pet.mess_count
+                ? `${pet.mess_count} sujeira${pet.mess_count > 1 ? 's' : ''} pela casa` : 'Toque no chão para chamar')}</span>
+          </div>
+        </PetStage3D>
         {/* As barras viraram um HUD de canto.
             Elas ocupavam quatro cartões num grid embaixo do cenário — metade da
             tela pra dizer quatro números. Aqui são quatro tracinhos no canto,
@@ -478,10 +519,6 @@ export default function Pet() {
             <i><b style={{ width: `${pet.xp_ratio * 100}%` }} /></i>
           </div>
         </div>
-        <div className="pet-stage-note">
-          <strong>{pet.mood === 'feliz' ? 'Tudo em ordem' : 'Ele quer avisar algo'}</strong>
-          <span>{pet.mess_count ? `${pet.mess_count} sujeira${pet.mess_count > 1 ? 's' : ''} pela casa` : 'Casa limpinha'}</span>
-        </div>
         {arrasto && <span className="pet-stage-dica">{arrasto.sobre ? `Solte para dar ${arrasto.name}` : `Arraste até ${pet.name}`}</span>}
       </div>
 
@@ -491,6 +528,7 @@ export default function Pet() {
             <Icon name={ic} size={15} /><span>{label}</span>
           </button>
         ))}</div>
+        {(tab === 'brinquedo' || play.game) && <PetStagePlayControls play={play} />}
         <div className="pet-items">{shown.map((item) => {
           // POR QUE ESTE ITEM NAO PODE SER USADO AGORA — dito no cartao, antes
           // do toque.
@@ -546,6 +584,7 @@ export default function Pet() {
     </div>
     </div>
     {!shown.some((i) => i.quantity) && <Link to="/loja" className="btn btn-accent btn-block"><Icon name="bag" size={17} /> Ir comprar na loja</Link>}
+    <PetRoutinePanel key={pet.id} />
     {arrasto && (
       <span
         className={`arrasto-fantasma ${arrasto.sobre ? 'aceso' : ''}`}

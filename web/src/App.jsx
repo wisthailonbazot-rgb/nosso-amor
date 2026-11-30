@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import {lazy,Suspense,useEffect} from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { useStore } from './store'
@@ -8,20 +8,37 @@ import Login from './screens/Login'
 import Home from './screens/Home'
 import Cycle from './screens/Cycle'
 import Chat from './screens/Chat'
-import Games from './screens/Games'
-import PetScreen from './screens/Pet'
 import More from './screens/More'
-import House from './screens/House'
-import City from './screens/City'
-import Shop from './screens/Shop'
 import Tasks from './screens/Tasks'
 import Moments from './screens/Moments'
 import Dates from './screens/Dates'
 import Profile from './screens/Profile'
 import AvatarEditor from './screens/AvatarEditor'
 import Notifications from './screens/Notifications'
-import ShapeLab from './screens/ShapeLab'
-import HouseLotLab from './screens/HouseLotLab'
+
+function DownloadRetry() {
+  return <section className="card" role="alert">
+    <h2>Esta tela não carregou</h2>
+    <p>Confira a conexão para baixar os arquivos desta tela.</p>
+    <button className="btn btn-primary" onClick={()=>window.location.reload()}>Tentar novamente</button>
+  </section>
+}
+
+function loadScreen(load) {
+  return lazy(()=>load().catch(()=>({default:DownloadRetry})))
+}
+
+const Games=loadScreen(()=>import('./screens/Games'))
+const PetScreen=loadScreen(()=>import('./screens/Pet'))
+const House=loadScreen(()=>import('./screens/House'))
+const City=loadScreen(()=>import('./screens/City'))
+const Shop=loadScreen(()=>import('./screens/Shop'))
+const ShapeLab=loadScreen(()=>import('./screens/ShapeLab'))
+const HouseLotLab=loadScreen(()=>import('./screens/HouseLotLab'))
+
+function LoadingScreen(){
+  return <div className="full-center" role="status" aria-label="Carregando tela"><div className="spinner"/></div>
+}
 
 const TABS = [
   { to: '/', icon: 'home', label: 'Início', end: true },
@@ -80,7 +97,7 @@ export default function App() {
 
   // Bancada sem sessão, somente no servidor de desenvolvimento. Serve para
   // conferir a planta grande e o gesto num viewport de telefone.
-  if (import.meta.env.DEV && location.pathname === '/lab-casa') return <HouseLotLab />
+  if (import.meta.env.DEV && location.pathname === '/lab-casa') return <Suspense fallback={<LoadingScreen/>}><HouseLotLab/></Suspense>
 
   if (!ready) {
     return (
@@ -99,7 +116,7 @@ export default function App() {
           parceiro chegarem em QUALQUER tela, e nao so na que ouve o evento. */}
       <AvisosAoVivo />
       <main className="app-main">
-        <Routes>
+        <Suspense fallback={<LoadingScreen/>}><Routes>
           <Route path="/" element={<Home />} />
           <Route path="/ciclo/*" element={<Cycle />} />
           <Route path="/chat" element={<Chat />} />
@@ -117,7 +134,7 @@ export default function App() {
           <Route path="/perfil/avatar" element={<AvatarEditor />} />
           <Route path="/lab" element={<ShapeLab />} />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        </Routes></Suspense>
       </main>
       <TabBar />
     </div>

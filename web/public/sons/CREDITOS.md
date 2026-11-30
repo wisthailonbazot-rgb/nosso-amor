@@ -34,6 +34,39 @@ normalizadas e receberam fades curtos. A capivara é uma adaptação sob CC BY-S
 4.0; os arquivos derivados `capivara-1.ogg` e `capivara-2.ogg` permanecem sob a
 mesma licença. Os demais recortes mantêm as licenças indicadas na tabela.
 
+### Cópias MP3 das vozes e dos passos
+
+Cada um dos 16 Ogg da tabela de bichinhos tem uma cópia MP3 com o mesmo nome-base e na mesma pasta. O PCM foi extraído de cada Ogg pelo decodificador Vorbis do Firefox na taxa original e codificado por LAME em VBR. Isso preserva a duração declarada inclusive nos passos curtos. A conversão mantém canais, ganho e afinação. Os dois silvos usam qualidade 0 e as demais tomadas usam qualidade 3.
+
+O miado `gato-miado.mp3` é a tomada de Dan Crosby sob [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). As cópias `capivara-1.mp3` e `capivara-2.mp3` derivam das tomadas de Sávio Freire Bruno sob [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). As demais cópias seguem os créditos e licenças da linha correspondente na tabela.
+
+Os MP3 somam **186.412 bytes**. Aparelhos com suporte a Vorbis continuam usando o Ogg. Quando uma tomada recebida não pode ser decodificada, o jogo tenta o MP3 daquela tomada.
+
+## Microsons do palco e do jardim
+
+Os arquivos em `foley/` são recortes mono em MP3, 32 kHz e 48 kb/s. Cada gesto alterna duas tomadas. O pacote inteiro ocupa 85.824 bytes. Cada tomada é carregada na primeira vez que aquele comportamento ocorre. As gravações têm licença [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+| Arquivos | Som e edição | Autor e gravação de origem |
+|---|---|---|
+| `ronrom-1/2.mp3` | Duas respirações do gato Shu durante o ronrom. Recortes iniciados em 10,08 e 15,12 s. | rareguy27 · [Cat purr.wav](https://freesound.org/people/rareguy27/sounds/690620/) |
+| `escova-1/2.mp3` | Duas passadas de uma escova de gato pelo pelo. Usamos o canal central (esquerdo na matriz MS original). | Sadiquecat · [Brushing cat - MS RAW](https://freesound.org/people/Sadiquecat/sounds/807199/) |
+| `roer-1/2.mp3` | Mordidas reais de um coelho comendo vegetais, em 5,11 e 16,16 s. | BeeProductive · [rabbit eating.wav](https://freesound.org/people/BeeProductive/sounds/380890/) |
+| `folhas-1/2.mp3` | Movimento de grama, gravado em estúdio, para a procura entre as folhas. | Wigglesworth · [Rustling grass](https://freesound.org/people/Wigglesworth/sounds/767220/) |
+| `asas-1/2.mp3` | Duas decolagens curtas de pombos. | Alva Majo (5ro4) · [pigeons flying wings noise.wav](https://freesound.org/people/5ro4/sounds/701283/) |
+| `bola-1/2.mp3` | Dois contatos de bola de tênis em piso de madeira com carpete fino, usados na patada. | SirBagel · [Generic Soft Wood/Floor Hits](https://freesound.org/people/SirBagel/sounds/732813/) |
+| `agua-1/2.mp3` | Pequenos respingos recortados de `cozinha/lavar.ogg` e `naval/agua.ogg`. | rubberduck · [40 CC0 water/splash/slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) |
+| `deitar-1/2.mp3` | Contato abafado da pata seguido de tecido cedendo. Montagem de `bichos/passo-1/2.ogg` e `cozinha/pegar.ogg`. | Kenney · [RPG Audio](https://kenney.nl/assets/rpg-audio) |
+
+Edição dos recortes do Freesound a partir das prévias públicas de alta qualidade. Todos receberam filtragem, suavização das pontas e ajuste de dinâmica. A faixa de voz do gato continua em `gato-miado.ogg`, com os créditos próprios da tabela acima.
+
+## Ambiência dos cômodos
+
+| Arquivo | Origem e edição |
+|---|---|
+| `ambiente/vitrola.mp3` | **Luz na janela**, miniatura instrumental original composta e sintetizada para o jogo. Melodia em ré maior, baixo dedilhado, duas frases e uma pausa antes da volta. |
+| `ambiente/fonte.mp3` | Textura contínua montada com pequenos trechos sobrepostos e filtrados de `cozinha/lavar.ogg`, de rubberduck. [Gravação de origem, CC0](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) |
+| `ambiente/silencio.mp3` | 300 ms de silêncio digital gerado para liberar o reprodutor nativo durante o gesto. |
+
 ## Batalha naval
 
 | Arquivo | O que é | Original | Fonte | Autor | Licença |
@@ -104,13 +137,6 @@ não sobre o app. Este app é privado, para duas pessoas, e não é distribuído
 prática só a primeira obrigação se aplica, e está cumprida. Se um dia ele virar
 produto, o caminho limpo é trocar por som CC0, como todo o resto já é.
 
-## Nota sobre o kit Kenney de MÓVEIS
+## Outros recursos do jogo
 
-O pacote de móveis do Kenney foi removido em 28/08/2026 e o teste de fumaça
-proíbe a volta dele. Aquilo era **desenho**, e o motivo era estilo: PNG genérico
-ao lado da nossa pixel art, cor assada no arquivo em vez de parâmetro, e um
-vocabulário que não batia com o catálogo da loja.
-
-Nada disso vale para som: som não tem cor, não gira, e não fica ao lado de outro
-som destoando. A trava do smoke é nominal (`furnitureKenney`, `drawKenneyItem`,
-`public/kenney-furniture/`) e não encosta nestes arquivos.
+Os sons do Kenney estão identificados nas tabelas acima. A edição 3D da casa também utiliza modelos do Furniture Kit que o dono forneceu em novembro. A relação por peça está em [Recursos dos móveis](../modelos/moveis/RECURSOS.md).

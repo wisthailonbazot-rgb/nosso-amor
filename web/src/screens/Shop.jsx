@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { api } from '../api'
-import { useStore } from '../store'
+import { subscribe, useStore } from '../store'
 import ItemPreview from '../components/ItemPreview'
+import ModelInspect from '../components/ModelInspect'
+import ShopPurchase from '../components/ShopPurchase'
+import { FURNITURE_SIZES } from '../render/furnitureSizes'
 import Icon from '../components/Icon'
 
 const GROUP_LABEL = {
@@ -29,10 +32,12 @@ const GROUP_LABEL = {
 export default function Shop() {
   const location = useLocation()
   const balance = useStore((s) => s.balance)
+  const owner = useStore(s=>s.user?.id)
   const setBalance = useStore((s) => s.setBalance)
   const [data, setData] = useState(null)
   const [avatar, setAvatar] = useState(null)
-  const [pet, setPet] = useState(null)
+  const [capacity,setCapacity]=useState({residents:0,limit:0})
+  const request=useRef(0),pending=useRef(null)
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(location.search).get('tab')
     return ['avatar', 'house', 'pet'].includes(requested) ? requested : 'avatar'
@@ -40,41 +45,64 @@ export default function Shop() {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState(null)
   const [busyCode, setBusyCode] = useState(null)
+  const [inspecting,setInspecting]=useState(null)
 
-  async function load() {
-    const [shop, mine, petData] = await Promise.all([api.get('/api/shop'), api.get('/api/avatar'), api.get('/api/pet')])
+  const load=useCallback(async()=>{
+    const sequence=++request.current
+    const [shop,mine,petData]=await Promise.all([api.get('/api/shop'),api.get('/api/avatar'),api.get('/api/pet')])
+    if(sequence!==request.current)return
     setData(shop)
     setAvatar(mine.config)
-    setPet(petData.pet)
+    setCapacity({residents:petData.pets.filter(p=>p.species).length,limit:petData.max_pets})
     setBalance(shop.balance)
-  }
+    setStatus(old=>old?.scope==='load' ? null : old)
+  },[setBalance])
+
+  const reload=useCallback(()=>load().catch(error=>setStatus({kind:'error',scope:'load',text:error.message})),[load])
+  useEffect(()=>{
+    reload()
+    const resume=subscribe('resumed',reload)
+    let timer
+    const stock=subscribe('inventory',()=>{clearTimeout(timer);timer=setTimeout(reload,75)})
+    const roster=subscribe('pet',pet=>{
+      if(pet.household)setCapacity(old=>({...old,residents:pet.household.filter(p=>p.species).length}))
+    })
+    return ()=>{request.current++;clearTimeout(timer);resume();stock();roster()}
+  },[reload])
+
   async function adopt(item) {
-    try { const result=await api.post('/api/pet/adopt',{species:item.metadata.species});setPet(result.pet);window.casalSound?.('pet',result.pet.species);setStatus({kind:'ok',text:`${item.name} agora é o bichinho ativo da casa.`}) }
-    catch(err){setStatus({kind:'error',text:err.message})}
+    if(pending.current)return
+    pending.current=item.code;setBusyCode(item.code)
+    try {
+      const result=await api.post('/api/pet/adopt',{species:item.metadata.species})
+      window.casalSound?.('pet',result.pet.species)
+      setStatus({kind:'ok',text:`${result.pet.name} chegou à casa de vocês.`})
+      await load().catch(()=>setStatus({kind:'warn',text:`${result.pet.name} já chegou. Falta atualizar o inventário neste aparelho.`}))
+    } catch(error){setStatus({kind:'error',text:error.message})}
+    finally{pending.current=null;setBusyCode(null)}
   }
 
-  useEffect(() => {
-    load().catch((err) => setStatus({ kind: 'error', text: err.message }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  async function buy(item) {
+  async function buy(item,order) {
+    if(pending.current)return
+    pending.current=item.code
     setBusyCode(item.code)
     setStatus(null)
     try {
-      const result = await api.post('/api/shop/buy', { code: item.code })
+      const result = await api.post('/api/shop/buy', {code:item.code,quantity:order.quantity,request_id:order.id})
       setBalance(result.balance)
       setStatus({
         kind: 'ok',
-        text: item.repeatable && item.owned > 0
-          ? `Mais uma unidade de ${item.name} foi para o inventário.`
+        text: order.quantity>1 ? `${order.quantity} unidades de ${item.name} foram para o inventário.`
+          : item.repeatable && item.owned>0 ? `Mais uma unidade de ${item.name} foi para o inventário.`
           : `${item.name} é de vocês agora.`,
       })
-      await load()
+      await load().catch(()=>setStatus({kind:'warn',text:'Compra confirmada. O inventário será atualizado quando a conexão voltar.'}))
+      return true
     } catch (err) {
-      setStatus({ kind: 'error', text: err.message })
-    }
-    setBusyCode(null)
+      const refused=err.status>=400 && err.status<500 && err.status!==408
+      setStatus({kind:'error',text:refused ? err.message : 'A confirmação não chegou. Use Retomar compra para conferir a mesma tentativa.'})
+      return refused
+    } finally{pending.current=null;setBusyCode(null)}
   }
 
   if (!data) {
@@ -107,7 +135,7 @@ export default function Shop() {
       </div>
 
       {status && (
-        <div className={`alert alert-${status.kind === 'ok' ? 'ok' : 'error'}`}>{status.text}</div>
+        <div role="status" className={`notice ${status.kind}`}>{status.text}</div>
       )}
 
       <div className="shop-tabs">
@@ -133,12 +161,16 @@ export default function Shop() {
           <p className="group-title">{GROUP_LABEL[group.code] || group.code}</p>
           <div className="shop-grid">
             {group.items.map((item) => {
-              const affordable = balance >= item.price
+
               return (
                 <div key={item.code} className={`shop-item ${item.owned ? 'owned' : ''}`}>
-                  <div className="shop-preview">
-                    <ItemPreview item={item} avatarConfig={avatar} scale={2} />
-                  </div>
+                  {item.category==='house' && Object.hasOwn(FURNITURE_SIZES,item.metadata?.shape) ?
+                    <button type="button" className="shop-preview" onClick={()=>setInspecting(item)} aria-label={'Examinar '+item.name+' em 3D'}>
+                      <ItemPreview item={item} avatarConfig={avatar} scale={2}/>
+                      <span className="shop-inspect-hint" aria-hidden="true"><Icon name="inspect" size={15}/></span>
+                    </button> : <div className="shop-preview">
+                      <ItemPreview item={item} avatarConfig={avatar} scale={2}/>
+                    </div>}
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14, lineHeight: 1.2 }}>{item.name}</div>
                     {item.description && (
@@ -148,26 +180,16 @@ export default function Shop() {
                     )}
                   </div>
 
-                  {item.subcategory==='especie'&&item.owned>0 ? (
-                    <button className="btn-primary btn-sm" disabled={pet?.species===item.metadata.species} onClick={()=>adopt(item)}>{pet?.species===item.metadata.species?'Está na casa':'Escolher'}</button>
-                  ) : item.owned > 0 && !item.repeatable ? (
+                  {item.subcategory==='especie' && item.owned>0 &&
+                    <button className="btn-primary btn-sm" disabled={!!busyCode || capacity.residents>=capacity.limit} onClick={()=>adopt(item)}>
+                      {capacity.residents>=capacity.limit ? `Casa completa · ${capacity.limit} bichinhos` : 'Adotar com a licença'}
+                    </button>}
+                  {item.owned > 0 && !item.repeatable ? (
                     <span className="pill sage" style={{ justifyContent: 'center' }}>
                       já é seu
                     </span>
                   ) : (
-                    <div className="shop-buy-stack">
-                      {item.owned > 0 && item.repeatable && (
-                        <span className="tiny muted center">no inventário: {item.owned}</span>
-                      )}
-                      <button
-                        className={affordable ? 'btn-accent btn-sm' : 'btn-ghost btn-sm'}
-                        onClick={() => buy(item)}
-                        disabled={busyCode === item.code || !affordable}
-                      >
-                        <Icon name="heart" size={13} filled />
-                        {item.owned > 0 && item.repeatable ? ' Comprar outro · ' : ' '}{item.price}
-                      </button>
-                    </div>
+                    <ShopPurchase item={item} owner={owner} balance={balance} busy={!!busyCode} onBuy={buy}/>
                   )}
                 </div>
               )
@@ -175,6 +197,7 @@ export default function Shop() {
           </div>
         </div>
       ))}
+      {inspecting && <ModelInspect item={inspecting} onClose={()=>setInspecting(null)}/>}
     </>
   )
 }

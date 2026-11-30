@@ -19,6 +19,8 @@ progressao em silencio:
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
@@ -27,7 +29,7 @@ from sqlalchemy.orm import Session
 from .. import catalog, economy, missions, pet_care, push
 from ..clock import utcnow
 from ..db import get_db
-from ..models import InventoryItem, Room, RoomLayout, ShopItem, User
+from ..models import InventoryItem, PetRoutine, Room, RoomLayout, ShopItem, User
 from ..realtime import publish
 from ..schemas import moment_iso
 from ..security import current_user, partner_of
@@ -37,11 +39,23 @@ router = APIRouter(prefix="/api/house", tags=["casa"])
 
 DEFAULT_FLOOR = {"indoor": "padrao", "outdoor": "grama"}
 DEFAULT_WALL = "padrao"
+PAVING_MATERIALS = ("saibro", "seixo", "ladrilho")
+MAX_ROOM_TILES = 256
+ROOM_SWITCHES = {
+    "lights": {"house_luminaria", "house_velas"},
+    "water": {"house_fonte"},
+    "music": {"house_vitrola", "house_som"},
+}
 
 # Onde cada tipo de coisa pode ficar. Rede e churrasqueira dentro do quarto — e
 # geladeira no meio do quintal — seriam engracado uma vez e chato pra sempre.
 OUTDOOR_ONLY = {"quintal"}
 INDOOR_ONLY = {"moveis", "decoracao", "eletronicos", "bichinho"}
+
+
+class SwitchIn(BaseModel):
+    enabled: bool = Field(strict=True)
+    revision: int = Field(strict=True, ge=0)
 
 
 class ItemIn(BaseModel):
@@ -54,11 +68,27 @@ class ItemIn(BaseModel):
     dir: int = Field(default=0, ge=0, le=3)
 
 
+class TileIn(BaseModel):
+    col: int = Field(strict=True, ge=0, le=63)
+    row: int = Field(strict=True, ge=0, le=63)
+    material: str = Field(min_length=1, max_length=30)
+
+
+class PartitionIn(BaseModel):
+    col: int = Field(strict=True, ge=0, le=63)
+    row: int = Field(strict=True, ge=0, le=63)
+    axis: Literal["h", "v"]
+    kind: Literal["wall", "door", "window"]
+    height: Literal["half", "full"] = "full"
+
+
 class LayoutIn(BaseModel):
     revision: int = Field(ge=0)
     floor: str = Field(default="", max_length=30)
     wall: str = Field(default="", max_length=30)
     items: list[ItemIn] = Field(default_factory=list, max_length=120)
+    tiles: list[TileIn] = Field(default_factory=list, max_length=MAX_ROOM_TILES)
+    partitions: list[PartitionIn] = Field(default_factory=list, max_length=512)
 
 
 # ------------------------------------------------------------------ inventario
@@ -144,12 +174,27 @@ def _layout_of(db: Session, room: Room) -> RoomLayout:
                 "floor": DEFAULT_FLOOR["outdoor" if room.outdoor else "indoor"],
                 "wall": DEFAULT_WALL,
                 "items": [],
+                "tiles": [],
+                "partitions": [],
             },
             revision=1,
         )
         db.add(layout)
         db.flush()
     return layout
+
+
+def _switches(grid: dict) -> dict:
+    items = grid.get("items", [])
+    states = grid.get("ambience", {})
+    result = {}
+    for control, compatible in ROOM_SWITCHES.items():
+        placed = [item["code"] for item in items if item.get("code") in compatible]
+        if placed:
+            saved = states.get(control, {})
+            result[control] = {"enabled": bool(saved.get("enabled")), "revision": saved.get("revision", 0),
+                               "codes": sorted(set(placed)), "count": len(placed)}
+    return result
 
 
 def _room_out(db: Session, room: Room, mess_by_room: dict[int, list]) -> dict:
@@ -169,6 +214,9 @@ def _room_out(db: Session, room: Room, mess_by_room: dict[int, list]) -> dict:
         "floor": data.get("floor") or DEFAULT_FLOOR["outdoor" if room.outdoor else "indoor"],
         "wall": data.get("wall") or DEFAULT_WALL,
         "items": data.get("items", []),
+        "tiles": data.get("tiles", []),
+        "partitions": data.get("partitions", []),
+        "ambience": _switches(data),
         "mess": mess_by_room.get(room.id, []),
         "updated_at": moment_iso(layout.updated_at),
     }
@@ -195,11 +243,16 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
     for room in room_data:
         for entry in room["items"]:
             placed[entry["code"]] = placed.get(entry["code"], 0) + 1
+    from ..pet_routines import activity_out
+    routines = db.query(PetRoutine).filter_by(status="active").order_by(PetRoutine.pet_id).all()
+    floors = _styles_owned(db, "floor")
     body = {
         "rooms": room_data,
+        "routines": [activity_out(run) for run in routines],
         "doors": catalog.DOORS,
         "balance": economy.balance(db, user.id),
-        "floors": _styles_owned(db, "floor"),
+        "floors": floors,
+        "tile_materials": list(dict.fromkeys([*PAVING_MATERIALS, *floors])),
         "walls": _styles_owned(db, "wall"),
         "catalog": [
             {**spec, "owned": counts.get(code, 0), "placed": placed.get(code, 0)}
@@ -224,6 +277,7 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
                 "accessories": outro.accessories or {},
                 "colors": (catalog.PET_SPECIES_BY_CODE.get(outro.species) or {}).get("colors", []),
                 "sick": bool(outro.sick),
+                "stats": {stat: getattr(outro, stat) for stat in pet_care.STATS},
                 "active": bool(outro.active),
             }
             for outro in pet_care.all_pets(db)
@@ -248,6 +302,34 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
 
 
 # ------------------------------------------------------------------ escrita
+@router.put("/room/{code}/ambience/{control}")
+def set_ambience(code: str, control: Literal["lights", "water", "music"], payload: SwitchIn,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _lock_house(db)
+    room = db.query(Room).filter_by(code=code).first()
+    if room is None:
+        raise HTTPException(404, "Esse cômodo não existe.")
+    if not room.unlocked:
+        raise HTTPException(409, "Abra esse cômodo primeiro.")
+    layout = _layout_of(db, room)
+    grid = layout.grid_data or {}
+    current = _switches(grid).get(control)
+    if current is None:
+        raise HTTPException(409, "Esse objeto já saiu do cômodo.")
+    if current["enabled"] == payload.enabled:
+        return {"room_code": room.code, "control": control, **current}
+    if current["revision"] != payload.revision:
+        raise HTTPException(409, "O outro aparelho já mudou esse interruptor.")
+    next_state = {"enabled": payload.enabled, "revision": current["revision"] + 1}
+    # A posição dos móveis tem sua própria revisão. Uma luminária pode ser
+    # acesa enquanto o parceiro arrasta um móvel no editor.
+    layout.grid_data = {**grid, "ambience": {**grid.get("ambience", {}), control: next_state}}
+    body = {"room_code": room.code, "control": control, **current, **next_state}
+    db.commit()
+    publish("house_ambience", body)
+    return body
+
+
 @router.post("/room/{code}/unlock")
 def unlock(code: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     _lock_house(db)
@@ -278,6 +360,128 @@ def unlock(code: str, user: User = Depends(current_user), db: Session = Depends(
     return {"ok": True, "balance": balance, "room": room.code}
 
 
+def _neighbors(cell):
+    x, y = cell
+    return ((x-1, y), (x+1, y), (x, y-1), (x, y+1))
+
+
+def _reachable(free, starts, blocked):
+    reached = free.intersection(starts)
+    pending = list(reached)
+    while pending:
+        cell = pending.pop()
+        for other in _neighbors(cell):
+            if other in free and other not in reached and (cell, other) not in blocked:
+                reached.add(other)
+                pending.append(other)
+    return reached
+
+
+def _validate_partitions(room, partitions, items, entrances):
+    if not partitions:
+        return
+    if room.outdoor:
+        raise HTTPException(400, "Divisórias só podem ficar em ambientes internos.")
+    occupied = {
+        (col, row): item["id"] for item in items
+        for col in range(item["col"], item["col"] + item["w"])
+        for row in range(item["row"], item["row"] + item["d"])
+    }
+    edges = set()
+    blocked = set()
+    for part in partitions:
+        col, row, axis = part["col"], part["row"], part["axis"]
+        left = (col - (axis == "v"), row - (axis == "h"))
+        right = (col, row)
+        if min(left) < 0 or col >= room.width or row >= room.height:
+            raise HTTPException(400, "Escolha uma aresta entre duas células do cômodo.")
+        if (axis, col, row) in edges:
+            raise HTTPException(400, "Já existe uma divisória nessa aresta.")
+        edges.add((axis, col, row))
+        if left in occupied and occupied[left] == occupied.get(right):
+            raise HTTPException(400, f"A divisória na coluna {col+1}, linha {row+1} corta um móvel.")
+        if part["kind"] != "door":
+            blocked.update(((left, right), (right, left)))
+
+    free = {(x, y) for x in range(room.width) for y in range(room.height)} - occupied.keys()
+    if not free:
+        return
+    starts = entrances or {min(free)}
+    reachable_before = _reachable(free, starts, set())
+    reachable_after = _reachable(free, starts, blocked)
+    lost = reachable_before - reachable_after
+    if lost:
+        col, row = min(lost, key=lambda p: (p[1], p[0]))
+        raise HTTPException(400, f"A coluna {col+1}, linha {row+1} ficaria sem acesso. "
+                                 "Abra uma porta ou deixe uma passagem.")
+    # Um móvel pode preencher a área inteira de um pequeno nicho.
+    def accessible_items(reached, barriers):
+        return {occupied[other] for cell in reached for other in _neighbors(cell)
+                if other in occupied and (cell, other) not in barriers}
+
+    sealed = accessible_items(reachable_before, set()) - accessible_items(reachable_after, blocked)
+    if sealed:
+        item = next(i for i in items if i["id"] in sealed)
+        raise HTTPException(400, f"O móvel na coluna {item['col']+1}, linha {item['row']+1} "
+                                 "ficaria sem acesso. Deixe uma lateral livre.")
+
+
+def _validate_connected_rooms(db, target, items, partitions):
+    """Uma porta para o vizinho pode desembocar num nicho com saída só por aqui."""
+    if not partitions:
+        return
+    rows = (db.query(Room, RoomLayout.grid_data)
+            .outerjoin(RoomLayout, RoomLayout.room_id == Room.id)
+            .filter(Room.unlocked.is_(True)).all())
+    outdoors = {r.code for r, _ in rows if r.outdoor}
+    if not outdoors or sum(not r.outdoor for r, _ in rows) < 2:
+        return
+    owners, free = {}, set()
+    barriers, proposed = set(), set()
+    for r, grid in rows:
+        if r.outdoor:
+            continue
+        grid = grid or {}
+        pieces = items if r.id == target.id else grid.get("items", [])
+        parts = partitions if r.id == target.id else grid.get("partitions", [])
+        for x in range(r.plan_x, r.plan_x + r.width):
+            for y in range(r.plan_y, r.plan_y + r.height):
+                owners[x, y] = r
+                free.add((x, y))
+        for item in pieces:
+            for x in range(item["w"]):
+                for y in range(item["d"]):
+                    free.discard((r.plan_x + item["col"] + x, r.plan_y + item["row"] + y))
+        walls = proposed if r.id == target.id else barriers
+        for p in parts:
+            if p["kind"] == "door":
+                continue
+            x, y = r.plan_x + p["col"], r.plan_y + p["row"]
+            other = (x - (p["axis"] == "v"), y - (p["axis"] == "h"))
+            walls.update((((x, y), other), (other, (x, y))))
+    # Sem uma porta da planta aprovada não há passagem entre ambientes.
+    for cell in free:
+        for other in _neighbors(cell):
+            if other in free and owners[other].id != owners[cell].id:
+                barriers.add((cell, other))
+    starts = set()
+    for door in catalog.DOORS:
+        pair = {door["a"], door["b"]}
+        x, y = door["x"], door["y"]
+        before, after = (x - (door["axis"] == "v"), y - (door["axis"] == "h")), (x, y)
+        if pair & outdoors:
+            starts.update(cell for cell in (before, after) if cell in free and owners[cell].code in pair)
+        elif before in free and after in free and {owners[before].code, owners[after].code} == pair:
+            barriers.discard((before, after))
+            barriers.discard((after, before))
+    lost = _reachable(free, starts, barriers) - _reachable(free, starts, barriers | proposed)
+    if lost:
+        x, y = min(lost, key=lambda cell: (owners[cell].id != target.id, cell[1], cell[0]))
+        r = owners[x, y]
+        raise HTTPException(400, f"{r.name}, coluna {x-r.plan_x+1}, linha {y-r.plan_y+1}, "
+                                 "ficaria sem caminho até o quintal. Abra uma passagem para a área acessível.")
+
+
 @router.put("/room/{code}/layout")
 def save_layout(
     code: str,
@@ -301,22 +505,47 @@ def save_layout(
 
     floor = payload.floor or DEFAULT_FLOOR["outdoor" if room.outdoor else "indoor"]
     wall = payload.wall or DEFAULT_WALL
-    if floor not in _styles_owned(db, "floor"):
+    floors = _styles_owned(db, "floor")
+    if floor not in floors:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Esse piso não é de vocês")
     if wall not in _styles_owned(db, "wall"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Essa parede não é de vocês")
+
+    grid = dict(layout.grid_data or {})
+    # Omissão mantém o mosaico para clientes antigos. Uma lista vazia o limpa.
+    if "tiles" in payload.model_fields_set:
+        allowed = set(floors).union(PAVING_MATERIALS)
+        seen = set()
+        tiles = []
+        for tile in payload.tiles:
+            if tile.col >= room.width or tile.row >= room.height:
+                raise HTTPException(400, "O revestimento passa do limite do cômodo.")
+            cell = (tile.col, tile.row)
+            if cell in seen:
+                raise HTTPException(400, "Cada célula aceita apenas um revestimento.")
+            if tile.material not in allowed:
+                raise HTTPException(403, "Esse revestimento não está disponível para vocês.")
+            seen.add(cell)
+            tiles.append(tile.model_dump())
+        grid["tiles"] = tiles
 
     placeable = _placeable(db)
     owned = _owned_counts(db)
     # Quantos de cada item ja estao nos OUTROS comodos: o limite de "um movel,
     # um lugar" vale na casa inteira, nao por comodo.
     used_elsewhere: dict[str, int] = {}
-    for (grid,) in db.query(RoomLayout.grid_data).filter(RoomLayout.room_id != room.id):
-        for item in (grid or {}).get("items", []):
+    for (other_grid,) in db.query(RoomLayout.grid_data).filter(RoomLayout.room_id != room.id):
+        for item in (other_grid or {}).get("items", []):
             used_elsewhere[item["code"]] = used_elsewhere.get(item["code"], 0) + 1
 
     dirty = {(m.col, m.row) for m in pet_care.pending_mess(db, room.id)}
     reserved: set[tuple[int, int]] = set()
+    partitions = grid.get("partitions", [])
+    if "partitions" in payload.model_fields_set:
+        partitions = [p.model_dump(exclude_defaults=True) for p in payload.partitions]
+        grid["partitions"] = partitions
+    entrances = set()
+    unlocked = {code for (code,) in db.query(Room.code).filter(Room.unlocked.is_(True))} if partitions else set()
     for door in catalog.DOORS:
         if room.code not in {door["a"], door["b"]}:
             continue
@@ -325,6 +554,9 @@ def save_layout(
         for col, row in (before, after):
             if room.plan_x <= col < room.plan_x + room.width and room.plan_y <= row < room.plan_y + room.height:
                 reserved.add((col - room.plan_x, row - room.plan_y))
+                neighbor = door["b"] if door["a"] == room.code else door["a"]
+                if neighbor in unlocked:
+                    entrances.add((col - room.plan_x, row - room.plan_y))
     taken: dict[tuple[int, int], str] = {}
     here: dict[str, int] = {}
     saved = []
@@ -390,7 +622,9 @@ def save_layout(
             }
         )
 
-    layout.grid_data = {"floor": floor, "wall": wall, "items": saved}
+    _validate_partitions(room, partitions, saved, entrances)
+    _validate_connected_rooms(db, room, saved, partitions)
+    layout.grid_data = {**grid, "floor": floor, "wall": wall, "items": saved}
     layout.revision += 1
     layout.updated_by = user.id
     missions.record(db, "house_save")

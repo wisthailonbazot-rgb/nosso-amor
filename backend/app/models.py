@@ -13,10 +13,12 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -347,6 +349,35 @@ class Pet(Base):
     room_code: Mapped[str] = mapped_column(String(40), default="sala")
 
 
+class PetRoutine(Base):
+    """Uma sessão compartilhada. O histórico concluído também é o vínculo do pet."""
+
+    __tablename__ = "pet_routines"
+    __table_args__ = (
+        Index("uq_pet_routine_active_pet", "pet_id", unique=True,
+              sqlite_where=text("status = 'active'"), postgresql_where=text("status = 'active'")),
+        Index("uq_pet_routine_active_cell", "room_code", "col", "row", unique=True,
+              sqlite_where=text("status = 'active'"), postgresql_where=text("status = 'active'")),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pet.id", ondelete="CASCADE"), index=True)
+    room_code: Mapped[str] = mapped_column(String(40))
+    item_code: Mapped[str | None] = mapped_column(String(60))
+    col: Mapped[int] = mapped_column(Integer)
+    row: Mapped[int] = mapped_column(Integer)
+    approach_col: Mapped[int | None] = mapped_column(Integer)
+    approach_row: Mapped[int | None] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    started_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    finished_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    companion: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    effect: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class PetInteraction(Base):
     __tablename__ = "pet_interaction_logs"
 
@@ -403,6 +434,21 @@ class RoomLayout(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class RoomDesign(Base):
+    """Projeto compartilhado. O identificador continua único após excluir e recriar."""
+
+    __tablename__ = "house_designs"
+    __table_args__ = (UniqueConstraint("room_id", "name_key", name="uq_house_design_name"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("house_rooms.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(60))
+    name_key: Mapped[str] = mapped_column(String(180))
+    source_revision: Mapped[int] = mapped_column(Integer)
+    decoration: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class HouseMess(Base):
@@ -533,6 +579,38 @@ class QuizQuestion(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PetDiscovery(Base):
+    """Uma lembrança por espécie de parada e por bichinho."""
+
+    __tablename__ = "pet_discoveries"
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pet.id", ondelete="CASCADE"), primary_key=True)
+    place: Mapped[str] = mapped_column(String(24), primary_key=True)
+    first_at: Mapped[datetime] = mapped_column(DateTime)
+    last_at: Mapped[datetime] = mapped_column(DateTime)
+    visits: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class PetRecreation(Base):
+    """Brincadeiras e passeios que podem ser retomados pelo outro perfil."""
+
+    __tablename__ = "pet_recreation"
+    __table_args__ = (
+        Index("uq_pet_recreation_active", "pet_id", unique=True,
+              sqlite_where=text("status = 'active'"), postgresql_where=text("status = 'active'")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    pet_id: Mapped[int] = mapped_column(ForeignKey("pet.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    started_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    progress: Mapped[dict] = mapped_column(JSON, default=dict)
+    effect: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class Notification(Base):

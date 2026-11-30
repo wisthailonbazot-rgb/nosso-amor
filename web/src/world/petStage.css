@@ -1,0 +1,166 @@
+.pet-tela.pet-garden-screen {
+  --garden-ink: #31392b;
+  --garden-paper: #faf6eb;
+  --garden-green: #506549;
+  width: min(100%, 1260px);
+  height: calc(100dvh - 126px);
+  min-height: 530px;
+  margin-inline: auto;
+  gap: 8px;
+}
+.pet-tela.pet-garden-screen .pet-arena {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(164px,18%);
+  gap: 10px;
+}
+.pet-tela.pet-garden-screen .pet-stage.pet-garden-frame {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: auto;
+  overflow: hidden;
+  border: 1px solid #6b7059;
+  border-radius: 17px;
+  box-shadow: 0 2px 7px #35412324;
+}
+.pet-tela.pet-garden-screen .pet-garden-frame.alvo { outline: 2px solid #879975; }
+.pet-tela.pet-garden-screen .pet-garden-frame.alvo-aceso { outline: 3px solid #45663e; transform: none; }
+.pet-garden-view, .pet-garden-gl { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pet-garden-view { overflow: hidden; display: flex; flex-direction: column; }
+.pet-garden-picture { position: relative; min-height: 0; flex: 1; overflow: hidden; }
+.pet-garden-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pet-garden-panorama { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.pet-garden-fallback .pet-canvas { position: relative; width: auto !important; height: 100% !important; }
+.pet-portrait-grid .pet-species-portrait { display: block; width: 100%; height: clamp(96px,30vw,178px); object-fit: contain; }
+.pet-portrait-grid .pet-species-portrait.pixel { image-rendering: pixelated; }
+@media (min-width: 701px) { .species-grid.pet-portrait-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+.pet-garden-gl { display: block; touch-action: none; }
+.pet-fetch-pixel { image-rendering: pixelated; }
+.pet-fetch-control { flex: none; border-radius: 8px; background: #e9efdf; color: #30472f; padding: 7px; }
+.pet-fetch-control button {
+  border: 1px solid #adbaa0; border-radius: 7px; background: #fffdf2; color: #30472f;
+  font: 800 12px/1.15 'Nunito',sans-serif; min-height: 36px; padding: 4px 6px; box-shadow: none;
+}
+.pet-fetch-control button:disabled { opacity: 0.52; }
+.pet-fetch-control .pet-fetch-start { width: 100%; background: #446343; border-color: #446343; color: #fff; }
+.pet-fetch-score { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 12px; }
+.pet-fetch-score span { white-space: nowrap; font-size: 10px; }
+.pet-fetch-hint { margin: 2px 0 5px; font: 700 11px/1.3 'Nunito',sans-serif; }
+.pet-fetch-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+@media (max-width: 700px) {
+  .pet-fetch-control { padding: 4px 6px; }
+  .pet-fetch-buttons { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .pet-fetch-score, .pet-fetch-hint { font-size: 11px; }
+}
+.pet-garden-view[data-renderer=loading] .pet-garden-gl:not(.pet-fetch-pixel) { visibility: hidden; }
+.pet-garden-frame .pet-garden-view .pet-canvas { touch-action: none; }
+.pet-garden-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 46px; padding: 2px 8px 2px 12px; background: #304232; color: #fff9e9;
+}
+.pet-garden-caption { display: grid; min-width: 0; text-align: left; }
+.pet-garden-caption strong { font: 800 13px/1.2 'Nunito',sans-serif; }
+.pet-garden-caption span { font: 600 11px/1.22 'Nunito',sans-serif; color: #f4edda; overflow-wrap: anywhere; }
+.pet-garden-caption span[data-kind=warn] { color: #ffdda4; }
+.pet-garden-caption span[data-kind=error] { color: #ffd1c5; }
+.pet-garden-toolbar .pet-garden-lens {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none;
+  min-height: 44px; padding: 4px 9px; border: 1px solid #aab39d; border-radius: 8px;
+  color: #fff9e9; background: #405741; font: 800 12px/1.15 'Nunito',sans-serif;
+}
+.pet-tela.pet-garden-screen .pet-garden-lens:focus-visible { outline: 2px solid #ffdfa3; outline-offset: -4px; }
+.pet-tela.pet-garden-screen .pet-stage .pet-hud {
+  left: 12px;
+  bottom: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 9px;
+  padding: 8px 10px;
+  border: 1px solid #ffffff70;
+  border-radius: 9px;
+  background: #263423d9;
+  color: #fff7e4;
+}
+.pet-tela.pet-garden-screen .pet-hud i { width: 33px; border: 0; background: #ffffff3b; }
+.pet-tela.pet-garden-screen .pet-hud i b { background: #d4e6a8; }
+.pet-tela.pet-garden-screen .pet-hud .baixo i b { background: #ffba8a; }
+.pet-tela.pet-garden-screen .pet-hud em, .pet-tela.pet-garden-screen .hud-xp span { color: #fff1d2; }
+.pet-tela.pet-garden-screen .hud-xp { grid-column: 1 / -1; }
+.pet-tela.pet-garden-screen .hud-xp i { flex: 1; }
+.pet-tela.pet-garden-screen .pet-stage-dica { z-index: 4; bottom: 13px; }
+.pet-tela.pet-garden-screen .pet-arena .pet-lateral {
+  position: static;
+  width: auto;
+  min-height: 0;
+  gap: 8px;
+  border: 1px solid #c3bea8;
+  border-radius: 14px;
+  background: var(--garden-paper);
+  padding: 8px;
+}
+.pet-tela.pet-garden-screen .pet-lateral .pet-tabs { gap: 3px; }
+.pet-tela.pet-garden-screen .pet-lateral .pet-tabs button {
+  min-height: 40px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--garden-ink);
+  background: transparent;
+}
+.pet-tela.pet-garden-screen .pet-lateral .pet-tabs button.active { color: white; background: var(--garden-green); }
+.pet-tela.pet-garden-screen .pet-lateral .pet-tabs button span { display: block; font-size: 10px; }
+.pet-tela.pet-garden-screen .pet-lateral .pet-items {
+  display: flex;
+  gap: 5px;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: none;
+}
+.pet-tela.pet-garden-screen .pet-lateral .pet-item {
+  flex: none;
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 2px 5px;
+  min-height: 52px;
+  padding: 4px;
+  text-align: left;
+  border: 1px solid #d0c9b4;
+  border-radius: 9px;
+  background: #fffdf4;
+  color: var(--garden-ink);
+}
+.pet-tela.pet-garden-screen .pet-lateral .pet-item-art { grid-row: 1 / 3; height: 32px; }
+.pet-tela.pet-garden-screen .pet-lateral .pet-item strong { font-size: 11px; }
+.pet-tela.pet-garden-screen .pet-lateral .pet-item small { font-size: 10px; color: #5d624f; }
+.pet-tela.pet-garden-screen .pet-lateral .pet-item:disabled { opacity: 0.68; }
+.pet-tela.pet-garden-screen button:focus-visible { outline: 3px solid #3a674a; outline-offset: 1px; }
+@media (max-width: 700px) {
+  .pet-tela.pet-garden-screen { min-height: 550px; height: calc(100dvh - 120px); gap: 6px; }
+  .pet-tela.pet-garden-screen .pet-arena { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(260px,1fr) auto; gap: 6px; }
+  .pet-tela.pet-garden-screen .pet-arena .pet-lateral { min-width: 0; gap: 3px; padding: 4px; border-radius: 11px; }
+  .pet-tela.pet-garden-screen .pet-lateral .pet-tabs button { flex-direction: row; gap: 5px; min-height: 32px; }
+  .pet-tela.pet-garden-screen .pet-lateral .pet-tabs button span { font-size: 11px; }
+  .pet-tela.pet-garden-screen .pet-lateral .pet-items { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 0 0 2px; scrollbar-width: thin; }
+  .pet-tela.pet-garden-screen .pet-lateral .pet-item { width: 106px; min-height: 47px; grid-template-columns: 30px 1fr; touch-action: pan-x; }
+  .pet-tela.pet-garden-screen .pet-lateral .pet-item-art { overflow: hidden; }
+  .pet-tela.pet-garden-screen .pet-stage.pet-garden-frame {
+    display: grid; grid-template: minmax(0,1fr) auto / minmax(0,1fr);
+    align-items: stretch; gap: 0; padding: 0;
+  }
+  .pet-garden-frame .pet-garden-view { position: relative; min-height: 0; }
+  .pet-tela.pet-garden-screen .pet-stage .pet-hud {
+    position: static; grid-template-columns: repeat(4,minmax(0,1fr)) minmax(42px,0.9fr);
+    align-items: center; gap: 7px; border: 0; border-radius: 0; padding: 6px 9px; background: #304232;
+  }
+  .pet-tela.pet-garden-screen .hud-linha i { min-width: 5px; flex: 1; }
+  .pet-tela.pet-garden-screen .hud-xp { grid-column: auto; }
+  .pet-tela.pet-garden-screen .pet-stage-dica { bottom: auto; top: 65px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-tela.pet-garden-screen .pet-stage { transition: none; }
+}

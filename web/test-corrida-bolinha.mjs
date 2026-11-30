@@ -4,25 +4,27 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
+import { browserFixture } from './tests/browser-fixture.mjs'
 
-const { chromium, devices } = createRequire(import.meta.url)('playwright')
+const { chromium, webkit, devices } = createRequire(import.meta.url)('playwright')
+const motor = process.env.GAME_BROWSER || 'chrome'
 const css = await readFile(new URL('./src/styles.css', import.meta.url), 'utf8')
-const bundle = await build({
+const files = await browserFixture({
   stdin: {
     contents: "import { createRoot } from 'react-dom/client'; import Games from './src/screens/Games'; createRoot(document.querySelector('main')).render(<Games />)",
     loader: 'jsx', resolveDir: fileURLToPath(new URL('.', import.meta.url)),
   },
-  bundle: true, write: false, jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.VITE_API_URL': '""' },
 })
 
-test('minijogos locais', async t => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+test('minijogos locais no '+motor, async t => {
+  const browser = await ({chrome:chromium,webkit})[motor].launch(motor==='chrome'?{channel:'chrome'}:{})
   t.after(() => browser.close())
 
   async function abrir(t, energia = 100) {
-    const page = await browser.newPage(devices['Pixel 7'])
+    const page = await browser.newPage(motor==='webkit'?devices['iPhone 13']:devices['Pixel 7'])
+    await page.addInitScript(() => {
+      for (const key of ['AudioContext','webkitAudioContext']) Object.defineProperty(window,key,{value:undefined})
+    })
     t.after(() => page.context().close())
     page.setDefaultTimeout(3000)
     const envios = []
@@ -31,10 +33,10 @@ test('minijogos locais', async t => {
       const path = new URL(route.request().url()).pathname
       if (path === '/') return route.fulfill({
         contentType: 'text/html',
-        body: '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/jogo.css"><main></main><script src="/jogo.js"></script>',
+        body: `<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/jogo.css">${files.has('/fixture.css') ? '<link rel="stylesheet" href="/fixture.css">' : ''}<main></main><script type="module" src="/fixture.js"></script>`,
       })
       if (path === '/jogo.css') return route.fulfill({ contentType: 'text/css', body: css })
-      if (path === '/jogo.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text })
+      if (files.has(path)) return route.fulfill(files.get(path))
       if (path === '/api/pet') return route.fulfill({ json: { pet } })
       if (path === '/api/pet/game') {
         envios.push(route.request().postDataJSON())
