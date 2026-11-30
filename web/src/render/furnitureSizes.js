@@ -10,7 +10,9 @@ export const FURNITURE_SIZES = {
   armchair: [2, 1], coffee_table: [2, 1], dining_table: [3, 2], desk: [2, 1],
   dresser: [2, 1], nightstand: [1, 1], vanity: [2, 1], bench: [2, 1], stool: [1, 1],
   bookcase_narrow: [1, 1], mirror: [1, 1], clock: [1, 1], vase: [1, 1], flowers: [1, 1],
-  aquarium: [2, 1], floor_cushion: [1, 1], toybox: [2, 1], computer: [1, 1],
+  aquarium: [2, 1], floor_cushion: [1, 1], toybox: [2, 1], computer: [2, 1],
   washer: [1, 1], microwave: [1, 1], record_player: [1, 1], fountain: [2, 2],
   picnic_table: [3, 2], flowerbed: [2, 1], birdhouse: [1, 1], pool: [3, 2],
+  slat_divider: [2, 1], rail_fence: [2, 1], fence_corner: [1, 1],
+  garden_arch: [2, 1], lavender_planter: [2, 1],
 }

@@ -15,9 +15,11 @@ Duas travas que valem repetir, porque sao do tipo que some sem ninguem ver:
 from __future__ import annotations
 
 import time
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import false, func, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -86,14 +88,15 @@ class GameIn(BaseModel):
     match_id: str = Field(default="", max_length=40)
 
 
-def get_pet(db: Session) -> Pet:
+def get_pet(db: Session, *, lock: bool = True) -> Pet:
     """O bichinho ATIVO: o que a tela mostra e o que recebe cuidado agora.
 
     Ponto unico de entrada — a casa, o jogo e todas as rotas de cuidado passam
     por aqui. Foi o que permitiu passar de um bichinho pra varios sem espalhar
     "qual deles?" por todo o codigo.
     """
-    pets = db.query(Pet).order_by(Pet.id).all()
+    query = db.query(Pet).order_by(Pet.id)
+    pets = (query.with_for_update() if lock else query).all()
     if not pets:  # o seed cria; isto e cinto de seguranca
         pet = Pet(id=1, name="", species="", appearance_config={}, active=True)
         db.add(pet)
@@ -160,6 +163,31 @@ def _item(db: Session, code: str, subcategory: str | None = None) -> ShopItem:
     return item
 
 
+def _care_deadlines(db: Session, pet: Pet) -> dict:
+    # O histórico já é por bichinho e sobrevive à troca de dono do gesto ou de
+    # pet ativo. Um banco antigo simplesmente começa com os dois prazos livres.
+    latest = (
+        db.query(PetInteraction.action, func.max(PetInteraction.created_at))
+        .filter(PetInteraction.pet_id == pet.id, PetInteraction.action.in_(pet_care.CARE_INTERVAL))
+        .group_by(PetInteraction.action).all()
+    )
+    return {
+        action: (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) + pet_care.CARE_INTERVAL[action]
+        for action, last in latest
+    }
+
+
+def _care_options(db: Session, pet: Pet) -> dict:
+    deadlines = _care_deadlines(db, pet)
+    return {
+        action: {
+            "ready_at": moment_iso(deadlines.get(action)),
+            "blocked": pet_care.care_blocked(pet, action),
+        }
+        for action in pet_care.CARE_INTERVAL
+    }
+
+
 def pet_out(db: Session, pet: Pet) -> dict:
     mess = pet_care.pending_mess(db)
     rooms = {r.id: r for r in db.query(Room).all()}
@@ -208,6 +236,7 @@ def pet_out(db: Session, pet: Pet) -> dict:
         "born_at": moment_iso(pet.born_at),
         "last_interaction_at": moment_iso(pet.last_interaction_at),
         "can_cuddle_at": moment_iso(_cuddle_ready(pet)),
+        "care": _care_options(db, pet),
         "toy_ready": {
             code: moment_iso(pet_care.toy_ready_at(pet, code))
             for code in (pet.toy_cooldowns or {})
@@ -216,24 +245,25 @@ def pet_out(db: Session, pet: Pet) -> dict:
 
 
 def _cuddle_ready(pet: Pet):
-    from datetime import timedelta
-
     if not pet.last_petted_at:
         return None
     return pet.last_petted_at + timedelta(minutes=pet_care.PET_COOLDOWN_MIN)
 
 
-def _log(db: Session, pet: Pet, user: User, action: str, code: str, effect: dict) -> None:
-    db.add(
-        PetInteraction(
-            pet_id=pet.id, user_id=user.id, action=action, item_code=code, effect=effect
-        )
+def _log(db: Session, pet: Pet, user: User, action: str, code: str, effect: dict) -> PetInteraction:
+    entry = PetInteraction(
+        pet_id=pet.id, user_id=user.id, action=action, item_code=code, effect=effect
     )
+    db.add(entry)
+    return entry
 
 
-def _respond(db: Session, pet: Pet, extra: dict | None = None) -> dict:
-    db.commit()
+def _respond(db: Session, pet: Pet, extra: dict | None = None, *, interaction: PetInteraction | None = None) -> dict:
+    db.flush()
     body = pet_out(db, pet)
+    if interaction is not None:
+        body["interaction"] = {"id": interaction.id, "action": interaction.action}
+    db.commit()
     publish("pet", body)
     return {**(extra or {}), "pet": body}
 
@@ -279,9 +309,10 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
             for outro in pet_care.all_pets(db):
                 if outro.id != pet.id:
                     pet_care.apply_decay(db, outro)
-            db.commit()
+            db.flush()
             body = pet_out(db, pet)
             response = {"pet": body, "since": report, "pets": pets_resumo(db)}
+            db.commit()
             if report["mess_born"]:
                 # o outro precisa ver a sujeira aparecer sem recarregar
                 publish("pet", body)
@@ -299,7 +330,7 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
 @router.get("/items")
 def items(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """O que voces tem pra cuidar dele. A tela nao inventa: a lista vem daqui."""
-    pet = get_pet(db)
+    pet = get_pet(db, lock=False)
     # Esta rota abre junto com `GET /api/pet`. Ela só precisa de inventário e
     # cooldowns absolutos; não usa fome, higiene ou sujeira. Envelhecer e gravar
     # aqui fazia as duas requisições lerem e tentarem atualizar o mesmo Pet ao
@@ -442,6 +473,8 @@ def adopt(payload: AdoptIn, user: User = Depends(current_user), db: Session = De
 @router.post("/{pet_id}/select")
 def select(pet_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """Troca qual bichinho esta na tela. Nao custa nada e nao apaga nada."""
+    _reserve_care(db)
+    get_pet(db)
     pet = db.get(Pet, pet_id)
     if pet is None or not pet.species:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse bichinho não existe")
@@ -471,6 +504,8 @@ def soltar(pet_id: int, user: User = Depends(current_user), db: Session = Depend
     A sujeira que ele deixou na casa continua lá, de propósito: o bicho foi
     embora, a bagunça não se limpa sozinha.
     """
+    _reserve_care(db)
+    get_pet(db)
     pet = db.get(Pet, pet_id)
     if pet is None or not pet.species:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse bichinho não existe")
@@ -489,7 +524,7 @@ def soltar(pet_id: int, user: User = Depends(current_user), db: Session = Depend
 
     db.query(PetInteraction).filter(PetInteraction.pet_id == pet.id).delete()
     db.delete(pet)
-    db.commit()
+    db.flush()
     return _respond(db, get_pet(db), {"soltou": nome})
 
 
@@ -510,17 +545,59 @@ def move(payload: MoveIn, user: User = Depends(current_user), db: Session = Depe
 
 
 # ------------------------------------------------------------------ cuidado
-def _require_pet(db: Session) -> Pet:
+def _reserve_care(db: Session) -> None:
+    # SQLite ignora FOR UPDATE. Antes de ler o alvo, reserve o escritor com um
+    # UPDATE sem linhas. A leitura da autenticação pode ter um snapshot vencido.
+    if IS_SQLITE:
+        reserve = update(Pet).where(false()).values(active=Pet.active)
+        try:
+            db.execute(reserve)
+        except OperationalError as exc:
+            if "database is locked" not in str(exc).lower():
+                raise
+            db.rollback()
+            db.execute(reserve)
+
+
+def _require_pet(db: Session, pet_id: int | None = None) -> Pet:
+    _reserve_care(db)
     pet = get_pet(db)
     if not pet.species:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Escolham o bichinho primeiro")
+    if pet_id is not None and pet.id != pet_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "O bichinho da tela mudou. Escolha de novo.")
     pet_care.apply_decay(db, pet)
     return pet
 
 
+def _care(action: str, pet_id: int, db: Session, user: User) -> dict:
+    pet = _require_pet(db, pet_id)
+    now = utcnow()
+    blocked = pet_care.care_blocked(pet, action)
+    if blocked:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, blocked)
+    ready = _care_deadlines(db, pet).get(action)
+    if ready and ready > now:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esse cuidado já foi feito. Aguarde o descanso.")
+    changes = {"hygiene": 4} if action == "escovar" else {}
+    result = pet_care.touch(db, pet, changes, action, now)
+    entry = _log(db, pet, user, action, "", result["applied"])
+    return _respond(db, pet, result, interaction=entry)
+
+
+@router.post("/brush")
+def brush(pet_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return _care("escovar", pet_id, db, user)
+
+
+@router.post("/call")
+def call(pet_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return _care("chamar", pet_id, db, user)
+
+
 @router.post("/feed")
-def feed(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    pet = _require_pet(db)
+def feed(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
+    pet = _require_pet(db, pet_id)
     item = _item(db, payload.code, "comida")
     effect = dict(item.item_metadata or {})
     if "hunger" in effect and pet.hunger >= 100:
@@ -534,19 +611,21 @@ def feed(payload: ItemIn, user: User = Depends(current_user), db: Session = Depe
     take_from_inventory(db, user, item, 1)
     _log(db, pet, user, action, item.code, result["applied"])
     missions.record(db, "pet_feed" if action == "feed" else "pet_clean")
-    return _respond(db, pet, {"used": item.name, **result})
+    body = _respond(db, pet, {"used": item.name, **result})
+    publish("inventory", {"code": item.code, "category": "pet"})
+    return body
 
 
 @router.post("/bathe")
-def bathe(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def bathe(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
     """Banho e a mesma mecanica de comida: gasta um item. Rota separada so pra
     tela ficar honesta sobre o que esta fazendo."""
-    return feed(payload, user, db)
+    return feed(payload, user, db, pet_id)
 
 
 @router.post("/play")
-def play(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    pet = _require_pet(db)
+def play(payload: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
+    pet = _require_pet(db, pet_id)
     item = _item(db, payload.code, "brinquedo")
     if owns(db, user, item) <= 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Vocês não têm {item.name}")
@@ -674,14 +753,14 @@ def game(payload: GameIn, user: User = Depends(current_user), db: Session = Depe
 
 
 @router.post("/cuddle")
-def cuddle(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def cuddle(user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
     """Carinho de graca — com hora marcada.
 
     Existe de proposito COM descanso de 4 horas: um afago ilimitado seria o
     "botao sem consequencia" que foi descartado na decisao da secao 8.2, e
     esvaziaria o motivo de comprar comida e brinquedo.
     """
-    pet = _require_pet(db)
+    pet = _require_pet(db, pet_id)
     now = utcnow()
     ready = _cuddle_ready(pet)
     if ready is not None:
@@ -721,18 +800,19 @@ def cuddle(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
         note=f"Carinho no {pet.name}",
         dedupe_key=f"cuddle:{user.id}:{pet.id}:{janela}",
     )
+    body = _respond(db, pet, {**result, "coins": PREMIO_CARINHO if premio else 0})
     if premio:
         publish("wallet", {"balance": economy.balance(db, user.id)}, to_user=user.id)
-    return _respond(db, pet, {**result, "coins": PREMIO_CARINHO if premio else 0})
+    return body
 
 
 @router.post("/accessory")
-def accessory(payload: AccessoryIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def accessory(payload: AccessoryIn, user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
     """Veste (ou tira) um acessorio. Posse conferida NO SERVIDOR.
 
     Esconder o botao na tela nao e seguranca — a mesma regra ja vale pro avatar.
     """
-    pet = _require_pet(db)
+    pet = _require_pet(db, pet_id)
     worn = dict(pet.accessories or {})
     if not payload.code:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Diga qual acessório tirar")
@@ -754,9 +834,9 @@ def accessory(payload: AccessoryIn, user: User = Depends(current_user), db: Sess
 
 
 @router.post("/mess/{mess_id}/clean")
-def clean(mess_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def clean(mess_id: int, user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
     """Limpa UMA sujeira. De graca, mas alguem tem que fazer."""
-    pet = _require_pet(db)
+    pet = _require_pet(db, pet_id)
     mess = db.get(HouseMess, mess_id)
     if mess is None or mess.cleaned_at is not None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Essa sujeira já foi limpa")

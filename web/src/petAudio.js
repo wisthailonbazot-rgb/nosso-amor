@@ -1,34 +1,5 @@
-// Vozes GRAVADAS de bicho — e por que elas existem ao lado da síntese.
-//
-// ------------------------------------------------------------------ por que
-//
-// A voz dos bichinhos é sintetizada (`petVoz.js`: fonte harmônica + ruído +
-// formantes). Ela foi ajustada duas vezes, passou nas medições da bancada — e o
-// dono continuou dizendo que o miado está péssimo. As duas coisas são
-// verdadeiras ao mesmo tempo, e vale entender por quê:
-//
-//   a bancada mede o que dá pra medir sem ouvido — volume, agudez, movimento,
-//   corpo. Um miado real e um miado sintético podem empatar em todos esses
-//   números e ainda assim um soar como gato e o outro como brinquedo. O que
-//   falta é o que a medida não pega: o ataque irregular da glote, o ruído de
-//   sopro no começo, o jeito como o timbre muda DENTRO de cada milissegundo.
-//
-// E aqui entra o limite honesto: **eu não escuto**. Ajustar timbre no escuro já
-// falhou duas vezes; insistir seria chutar uma terceira. Um som gravado tira a
-// questão do meu ouvido e põe no ouvido de quem gravou o gato.
-//
-// A síntese continua inteira e continua sendo o padrão de todo mundo. Ela é a
-// reserva: se o arquivo não existir, não baixar, ou o navegador não souber
-// tocar, o bicho fala do mesmo jeito de sempre. Nenhum bicho fica mudo por
-// causa de um arquivo.
-//
-// -------------------------------------------------------------- licença
-//
-// Os arquivos têm dono, e o crédito mora em `public/sons/CREDITOS.md` — não num
-// comentário que some. O miado é de Dan Crosby, CC BY-SA 3.0, do Wikimedia
-// Commons. As outras espécies usam gravações CC0/domínio público ou CC BY-SA;
-// fonte, autor, recortes e licença ficam no mesmo arquivo de créditos.
-
+// Gravações e atribuições em public/sons/CREDITOS.md. O jogo usa síntese
+// enquanto a gravação estiver indisponível.
 /**
  * Cada espécie tem gravações próprias. Mais de uma variação impede que todo
  * carinho pareça apertar exatamente o mesmo botão de brinquedo.
@@ -50,130 +21,153 @@ export const GRAVACOES = {
 
 export const PASSOS = [1, 2, 3, 4].map((n) => `/sons/bichos/passo-${n}.ogg`)
 
-// O áudio já decodificado, por espécie. Decodificar custa; tocar não.
+// Uma falha de rede pode passar quando o aparelho volta à rede. O intervalo
+// também evita tentar decodificar Ogg a cada passo num navegador sem o codec.
 const prontos = new Map()
-const carregando = new Map()
-// Quem já falhou não é tentado de novo a cada carinho.
-const desistidos = new Set()
-let passosProntos = []
-let passosCarregando = null
-const ultimoIndice = new Map()
+const emCarga = new Map()
+const tentarDepois = new Map()
+const rodizios = new Map()
 
-function decodificar(ctx, caminho) {
-  return fetch(caminho, { cache: 'force-cache' })
-    .then((resposta) => {
-      if (!resposta.ok) throw new Error(String(resposta.status))
-      return resposta.arrayBuffer()
+function carregar(ctx, caminho) {
+  if (prontos.has(caminho)) return prontos.get(caminho)
+  if (emCarga.has(caminho)) return emCarga.get(caminho)
+  if (performance.now() < (tentarDepois.get(caminho) || 0)) return null
+  const pedido = fetch(caminho, { cache: 'force-cache' })
+    .then(res => {
+      if (!res.ok) throw new Error(String(res.status))
+      return res.arrayBuffer()
     })
-    .then((bytes) => new Promise((resolve, reject) => {
-      const r = ctx.decodeAudioData(bytes, resolve, reject)
-      if (r && typeof r.then === 'function') r.then(resolve, reject)
+    .then(bytes => new Promise((resolve, reject) => {
+      // A assinatura com callbacks também funciona no Web Audio antigo.
+      ctx.decodeAudioData(bytes, resolve, reject)
     }))
+    .then(buffer => {
+      prontos.set(caminho, buffer)
+      tentarDepois.delete(caminho)
+      return buffer
+    })
+    .catch(() => {
+      tentarDepois.set(caminho, performance.now() + 30000)
+      return null
+    })
+    .finally(() => emCarga.delete(caminho))
+  emCarga.set(caminho, pedido)
+  return pedido
 }
 
-/**
- * Carrega e decodifica a gravação de uma espécie, uma vez só.
- *
- * Devolve `null` sempre que não der — e "não deu" inclui não existir arquivo
- * para aquela espécie, a rede falhar e o navegador não saber decodificar o
- * formato. Quem chama trata `null` como "usa a síntese".
- */
 export async function carregarVoz(ctx, especie) {
-  const caminhos = GRAVACOES[especie]
-  if (!caminhos || !ctx || desistidos.has(especie)) return null
-  if (prontos.has(especie)) return prontos.get(especie)
-  if (carregando.has(especie)) return carregando.get(especie)
-
-  const promessa = Promise.allSettled(caminhos.map((caminho) => decodificar(ctx, caminho)))
-    .then((resultados) => resultados.filter((r) => r.status === 'fulfilled').map((r) => r.value))
-    .then((audios) => {
-      if (!audios.length) { desistidos.add(especie); return null }
-      prontos.set(especie, audios)
-      return audios
-    })
-    .finally(() => carregando.delete(especie))
-  carregando.set(especie, promessa)
-  return promessa
+  if (!ctx || !Array.isArray(GRAVACOES[especie])) return null
+  const audios = (await Promise.all(GRAVACOES[especie].map(path => carregar(ctx, path)))).filter(Boolean)
+  return audios.length ? audios : null
 }
 
 export async function carregarPassos(ctx) {
   if (!ctx) return []
-  if (passosProntos.length) return passosProntos
-  if (passosCarregando) return passosCarregando
-  passosCarregando = Promise.allSettled(PASSOS.map((caminho) => decodificar(ctx, caminho)))
-    .then((resultados) => resultados.filter((r) => r.status === 'fulfilled').map((r) => r.value))
-    .then((audios) => { passosProntos = audios; return audios })
-    .finally(() => { passosCarregando = null })
-  return passosCarregando
+  return (await Promise.all(PASSOS.map(path => carregar(ctx, path)))).filter(Boolean)
 }
 
-function escolher(lista, chave) {
-  if (!lista?.length) return null
-  const anterior = ultimoIndice.get(chave) ?? -1
-  let indice = Math.floor(Math.random() * lista.length)
-  if (lista.length > 1 && indice === anterior) indice = (indice + 1) % lista.length
-  ultimoIndice.set(chave, indice)
-  return lista[indice]
-}
-
-/**
- * Toca a gravação, se houver uma pronta. Devolve `false` quando não houver —
- * e aí quem chamou cai na síntese.
- *
- * O humor mexe em duas coisas de propósito, e só nessas duas: a ALTURA e a
- * VELOCIDADE, que andam juntas num `playbackRate` (é assim que fita andando
- * mais devagar fica mais grave, e o ouvido aceita). Bicho triste ou doente mia
- * mais grave e mais arrastado; bicho feliz, um tiquinho mais agudo. Mexer em
- * mais do que isso numa gravação real começa a soar processado — que é
- * justamente o defeito de que se está fugindo.
- */
-export function tocarGravacao(ctx, especie, { humor = 'normal', volume = 1, destino = null } = {}) {
-  const audio = escolher(prontos.get(especie), `voz:${especie}`)
-  if (!ctx || !audio) return false
-
-  const ritmo = humor === 'doente' ? 0.78
-    : humor === 'triste' ? 0.86
-      : humor === 'feliz' ? 1.08
-        : 1
-  const forca = humor === 'doente' ? 0.5 : humor === 'triste' ? 0.68 : 0.85
-
-  const fonte = ctx.createBufferSource()
-  fonte.buffer = audio
-  // Variação mínima preserva a identidade do animal e evita repetição mecânica.
-  fonte.playbackRate.value = ritmo * (0.975 + Math.random() * 0.05)
-  const ganho = ctx.createGain()
-  ganho.gain.value = forca * volume
-
-  // Um respiro no fim evita o "clique" de corte seco, que é o que mais denuncia
-  // som colado num app.
-  const fim = ctx.currentTime + audio.duration / ritmo
-  ganho.gain.setValueAtTime(forca * volume, Math.max(ctx.currentTime, fim - 0.06))
-  ganho.gain.linearRampToValueAtTime(0.0001, fim)
-
-  fonte.connect(ganho).connect(destino || ctx.destination)
-  fonte.start()
-  return true
-}
-
-/** Passo curto e baixo; espécie muda peso/altura sem inventar outra gravação. */
-export function tocarPasso(ctx, especie, { volume = 1, destino = null } = {}) {
-  const audio = escolher(passosProntos, 'passo')
-  if (!ctx || !audio) return false
-  const fonte = ctx.createBufferSource()
-  fonte.buffer = audio
-  fonte.playbackRate.value = especie === 'passaro' ? 1.55
-    : especie === 'coelho' ? 1.35
-      : especie === 'capivara' ? 0.82
-        : especie === 'dragao' ? 0.68
-          : especie === 'gato' ? 1.12 : 1
-  const ganho = ctx.createGain()
-  ganho.gain.value = (especie === 'dragao' ? 0.13 : especie === 'capivara' ? 0.1 : 0.075) * volume
-  fonte.connect(ganho).connect(destino || ctx.destination)
-  fonte.start()
-  return true
-}
-
-/** Já existe gravação pronta pra esta espécie? (a bancada usa pra comparar) */
 export function temGravacao(especie) {
-  return (prontos.get(especie)?.length || 0) > 0
+  return Array.isArray(GRAVACOES[especie]) && GRAVACOES[especie].some(path => prontos.has(path))
+}
+
+// Sorteia todos os recortes disponíveis antes de repetir. O último de uma
+// rodada também não pode ser o primeiro da rodada seguinte.
+function escolher(caminhos, chave) {
+  const disponiveis = caminhos.filter(path => prontos.has(path))
+  if (!disponiveis.length) return null
+  let rodada = rodizios.get(chave)
+  if (!rodada?.restantes.length || rodada.total !== disponiveis.length) {
+    rodada = { restantes: disponiveis, total: disponiveis.length, ultimo: rodada?.ultimo }
+    rodizios.set(chave, rodada)
+  }
+  let opcoes = rodada.restantes
+  if (opcoes.length > 1) opcoes = opcoes.filter(path => path !== rodada.ultimo)
+  const caminho = opcoes[Math.floor(Math.random() * opcoes.length)]
+  rodada.restantes.splice(rodada.restantes.indexOf(caminho), 1)
+  rodada.ultimo = caminho
+  return caminho
+}
+
+// Margem antes do primeiro ataque, medida nos recortes (segundos). O miado
+// aprovado começa no primeiro sample e mantém o ganho e o humor originais.
+const ENTRADA = {
+  cachorro: [0.06, 0.07, 0.10], coelho: [0.12, 0.08],
+  capivara: [0.47, 0.29], passaro: [0.11, 0.04],
+}
+const NIVEL_VOZ = { gato: 0.85, cachorro: 0.62, coelho: 0.54, passaro: 0.55, capivara: 0.62, dragao: 0.61 }
+
+export function tocarGravacao(ctx, especie, { humor = 'normal', volume = 1, destino, aoTerminar } = {}) {
+  if (!ctx || !temGravacao(especie)) return false
+  const caminhos = GRAVACOES[especie]
+  const caminho = escolher(caminhos, especie)
+  const audio = prontos.get(caminho)
+  const inicio = ENTRADA[especie]?.[caminhos.indexOf(caminho)] || 0
+  const ritmo = humor === 'doente' ? 0.78 : humor === 'triste' ? 0.86 : humor === 'feliz' ? 1.08 : 1
+  const expressao = humor === 'doente' ? 0.5 / 0.85 : humor === 'triste' ? 0.68 / 0.85 : 1
+  const nivel = NIVEL_VOZ[especie] * expressao * volume
+  const fonte = ctx.createBufferSource()
+  fonte.buffer = audio
+  fonte.playbackRate.value = ritmo * (0.975 + Math.random() * 0.05)
+  const agora = ctx.currentTime
+  const fim = agora + (audio.duration - inicio) / fonte.playbackRate.value
+  const ganho = ctx.createGain()
+  ganho.gain.setValueAtTime(inicio ? 0 : nivel, agora)
+  ganho.gain.linearRampToValueAtTime(nivel, agora + 0.004)
+  ganho.gain.setValueAtTime(nivel, Math.max(agora + 0.004, fim - 0.06))
+  ganho.gain.linearRampToValueAtTime(0, fim)
+  fonte.connect(ganho).connect(destino || ctx.destination)
+  if (aoTerminar) fonte.onended = aoTerminar
+  fonte.start(agora, inicio)
+  return true
+}
+
+// Cada pedido vem de uma célula percorrida. O segundo contato pertence à
+// mesma passada (aterrissagem do salto ou segunda pata), sem relógio de marcha.
+const PASSADA = {
+  gato:     { ritmo: 1.17, nivel: 0.11, hz: 280 },
+  cachorro: { ritmo: 1.04, nivel: 0.15, hz: 215, segundo: 0.16, acento: 0.62 },
+  coelho:   { ritmo: 1.34, nivel: 0.12, hz: 325, segundo: 0.085, acento: 0.82 },
+  passaro:  { ritmo: 1.62, nivel: 0.085, hz: 440, segundo: 0.062, acento: 0.55 },
+  capivara: { ritmo: 0.86, nivel: 0.20, hz: 155 },
+  dragao:   { ritmo: 0.72, nivel: 0.24, hz: 115 },
+  humano:   { ritmo: 1.00, nivel: 0.18, hz: 195 },
+}
+// Compensa parte dos 6,7 dB de diferença de pico entre os quatro impactos.
+const GANHO_RECORTE = [0.82, 0.98, 1.12, 1.55]
+
+export function tocarPasso(ctx, especie, { volume = 1, destino, reserva = false } = {}) {
+  if (!ctx) return false
+  const perfil = PASSADA[especie] || PASSADA.humano
+  const gravado = PASSOS.some(path => prontos.has(path))
+  if (!gravado && !reserva) return false
+  const agora = ctx.currentTime
+  function contato(atraso, acento) {
+    const quando = agora + atraso
+    const ganho = ctx.createGain()
+    const nivel = perfil.nivel * volume * acento
+    ganho.connect(destino || ctx.destination)
+    if (gravado) {
+      const caminho = escolher(PASSOS, 'passos')
+      const fonte = ctx.createBufferSource()
+      fonte.buffer = prontos.get(caminho)
+      fonte.playbackRate.value = perfil.ritmo * (0.97 + Math.random() * 0.06)
+      ganho.gain.value = nivel * GANHO_RECORTE[PASSOS.indexOf(caminho)]
+      fonte.connect(ganho)
+      fonte.start(quando)
+    } else {
+      const osc = ctx.createOscillator()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(perfil.hz, quando)
+      osc.frequency.exponentialRampToValueAtTime(perfil.hz * 0.55, quando + 0.045)
+      ganho.gain.setValueAtTime(0, quando)
+      ganho.gain.linearRampToValueAtTime(nivel * 0.18, quando + 0.004)
+      ganho.gain.linearRampToValueAtTime(0, quando + 0.045)
+      osc.connect(ganho)
+      osc.start(quando)
+      osc.stop(quando + 0.046)
+    }
+  }
+  contato(0, 1)
+  if (perfil.segundo) contato(perfil.segundo, perfil.acento)
+  return true
 }

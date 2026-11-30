@@ -4,8 +4,9 @@ import { Painter, mix } from './pixel'
 import { desenharCena, desenharFrente, desenharLambida, periodoDe } from './petCena'
 import { CHAO_FUNDO, criarPalco, enquadrar } from './petPalco'
 import { cenaDoItem } from './petProps'
+import { criarAnimacaoPet, preferenciaDeMovimento } from './petAnimation'
 import {
-  OUT, clipeDe, crescimentoDe, planoDe, poseEm, desenharRig,
+  OUT, clipeDe, crescimentoDe, planoDe, poseEm, poseNaFase, desenharRig,
 } from './petRig'
 
 /**
@@ -73,8 +74,9 @@ export function acaoDe(pet) {
  * Com a escala, o motor desenha DIRETO no tamanho final: menos pixels, porém
  * todos escolhidos pelo desenho, e não pela conta de redução.
  */
-export function drawPet(p, pet, tick, escala, enquadrar) {
-  const t = tick || 0
+export function drawPet(p, pet, tick, escala, enquadrar, motor) {
+  const reduzido = !!preferenciaDeMovimento()?.matches
+  const t = reduzido ? 0 : tick || 0
   // A escala sai do PRÓPRIO canvas quando ninguém manda uma. Uma fonte só, de
   // propósito: já aconteceu de eu trocar o tamanho do canvas de rascunho da
   // corrida e esquecer de avisar o desenho. O bichinho continuou sendo pintado
@@ -97,7 +99,9 @@ export function drawPet(p, pet, tick, escala, enquadrar) {
   }
   const acao = acaoDe(pet)
   const nome = clipeDe(acao, plano)
-  const pose = poseEm(acao, plano, t + (pet.fase || 0), pet.velocidade || 1)
+  const pose = motor
+    ? motor.amostrar(nome, plano, tick || 0, pet, reduzido)
+    : reduzido ? poseNaFase(nome, plano, 0.15) : poseEm(nome, plano, t + (pet.fase || 0), pet.velocidade || 1)
 
   const marcos = desenharRig(p, plano, pose, cores, {
     doente: !!pet.sick && nome !== 'dormir',
@@ -128,7 +132,7 @@ export function drawPet(p, pet, tick, escala, enquadrar) {
       )
     }
   }
-  extras(p, nome, t, marcos, cores, plano)
+  extras(p, nome, t, marcos, cores, plano, pose.fase)
 
   // O objeto do item que ele esta usando de verdade (o osso, o potinho, a
   // bolinha). E o que faz "brincar com a varinha" parecer diferente de
@@ -347,12 +351,27 @@ function vestir(p, pet, m, cores, plano) {
  * que muda e a cena. Agora recebe as ancoras do rig, entao a espuma nasce na
  * cabeca ONDE ELA ESTA (inclusive abaixada), e nao num y fixo.
  */
-function extras(p, clipe, t, m, cores, plano) {
+function extras(p, clipe, t, m, cores, plano, fasePose) {
   const claro = cores[2] || '#f0ebe2'
   const e = plano.escala
   const CH = plano.chao
   const CXP = plano.cx
   const [cabX, cabY] = m.cabeca
+  if (clipe === 'escovar') {
+    // O cabo e as cerdas acompanham a linha das costas em qualquer escala.
+    const passada = (1 - Math.cos(fasePose * Math.PI * 2)) / 2
+    const [x, y] = m.noCorpo(0.12 - passada * 0.85, -1.05)
+    const u = Math.max(0.75, plano.corpoL / 24)
+    p.line(x - 5 * u, y - 4 * u, x, y - 2 * u, OUT)
+    p.solid(x - 2 * u, y - 3 * u, 6 * u, 3 * u, '#e9a05e', OUT)
+    for (let i = 0; i < 3; i++) p.rect(x + (i * 2 - 2) * u, y, u, 2 * u, '#fff0cc')
+  }
+  if (clipe === 'chamar') {
+    const [x, y] = m.naCabeca(1, -0.85)
+    const u = Math.max(0.8, plano.cabecaL / 18)
+    p.line(x + u, y - 2 * u, x + 3 * u, y - 5 * u, '#ffd86b')
+    p.line(x + 3 * u, y, x + 6 * u, y - u, '#ffd86b')
+  }
   // Miudeza (bolha, migalha, "z", poeira) só cabe no tamanho cheio. Reduzida,
   // ela vira sujeira de um pixel espalhada pelo canvas — pior que não ter.
   if (e < 0.8) return
@@ -361,10 +380,10 @@ function extras(p, clipe, t, m, cores, plano) {
     p.fillPoly(bolha(cabX - 3, cabY - m.cabecaA * 0.55, 12), '#f4fbff')
     p.fillPoly(bolha(cabX + 3, cabY - m.cabecaA * 0.75, 8), '#ffffff')
     for (let i = 0; i < 6; i++) {
-      const sobe = ((t / 9 + i * 22) % 96) | 0
-      const x = 34 + i * 12 + ((Math.sin(t / 300 + i) * 3) | 0)
-      p.rect(x, 98 - sobe, 3, 3, 'rgba(210,238,250,0.85)')
-      p.px(x, 98 - sobe, '#ffffff')
+      const sobe = (t / 1050 + i / 6) % 1
+      const [x, y] = m.noCorpo(-1 + i * 0.36 + Math.sin(t / 300 + i) * 0.15, -0.6 - sobe * 3.2)
+      p.rect(x, y, 2 * e, 2 * e, 'rgba(210,238,250,0.85)')
+      p.px(x, y, '#ffffff')
     }
   }
 
@@ -395,23 +414,23 @@ function extras(p, clipe, t, m, cores, plano) {
     for (let i = 0; i < 3; i++) {
       const fase = ((t / 10 + i * 33) % 100) | 0
       if (fase > 88) continue
-      const x = 34 + i * 26 + ((Math.sin(t / 260 + i) * 4) | 0)
-      const y = 46 - fase / 3
-      p.rect(x - 2, y, 2, 2, '#e8879b')
-      p.rect(x + 1, y, 2, 2, '#e8879b')
-      p.rect(x - 2, y + 2, 5, 1, '#e8879b')
-      p.px(x, y + 3, '#e8879b')
+      const [x, y] = m.noCorpo(-1.2 + i * 0.86 + Math.sin(t / 260 + i) * 0.13, -1.5 - fase / 44)
+      p.rect(x - 2 * e, y, 2 * e, 2 * e, '#e8879b')
+      p.rect(x + e, y, 2 * e, 2 * e, '#e8879b')
+      p.rect(x - 2 * e, y + 2 * e, 5 * e, e, '#e8879b')
+      p.rect(x, y + 3 * e, e, e, '#e8879b')
     }
   }
 
   if (clipe === 'andar' || clipe === 'correr' || clipe === 'saltitar') {
     // poeirinha do passo, atras dele
     const q = ((t / 110) | 0) % 3
-    p.px(26 + q * 3, CH - 1, claro)
-    p.px(23 + q * 3, CH + 1, claro)
+    const poeiraX = m.corpo[0] - m.corpoL * 0.62 - q * 2 * e
+    p.px(poeiraX, CH - e, claro)
+    p.px(poeiraX - 3 * e, CH + e, claro)
     if (clipe === 'correr') {
-      p.rect(20 + q * 4, CH - 4, 4, 1, 'rgba(255,255,255,0.5)')
-      p.rect(16 + q * 4, CH - 8, 6, 1, 'rgba(255,255,255,0.35)')
+      p.rect(poeiraX - 4 * e, CH - 4 * e, 4 * e, e, 'rgba(255,255,255,0.5)')
+      p.rect(poeiraX - 8 * e, CH - 8 * e, 6 * e, e, 'rgba(255,255,255,0.35)')
     }
   }
 
@@ -449,7 +468,7 @@ function bolha(cx, cy, d) {
 }
 
 // ------------------------------------------------------------------ componente
-export default function PetCanvas({ pet, onPoke, arrastando = false, preencher = false }) {
+export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, preencher = false }) {
   const ref = useRef(null)
   // `res` = quantas vezes a caixa de referencia (128x108) o desenho tem de
   // resolucao; `zoom` = a ampliacao INTEIRA que o CSS aplica em cima; `altura`
@@ -547,10 +566,23 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
   const olhar = useRef({ dx: 0, dy: 0, ate: 0 })
   const afago = useRef({ forca: 0, andado: 0, ultimo: 0, premiado: 0 })
   const palcoRef = useRef(null)
+  const repintarRef = useRef(null)
+  const toqueNoCenario = useRef(false)
+
+  useEffect(() => {
+    palcoRef.current = {
+      cerebro: criarPalco(), motor: criarAnimacaoPet(), chamado: null,
+      pos: { x: 0.5, z: 0.55, virado: 1, acao: null, lambida: 0 },
+    }
+    reacao.current = { ate: 0, acao: null }
+    olhar.current.ate = 0
+    afago.current = { forca: 0, andado: 0, ultimo: 0, premiado: 0 }
+  }, [pet.id, pet.species])
 
   useEffect(() => {
     let frame = 0
-    let alive = true
+    let vencimento = 0
+    const movimento = preferenciaDeMovimento()
     const canvas = ref.current
     const painter = new Painter(canvas)
     painter.resize(128 * res, altura * res)
@@ -577,9 +609,11 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
     const escalaCena = Math.min((painter.h * 0.74) / alturaU, (painter.w * 0.92) / larguraU)
     // O cerebro do palco: ele anda, vira de lado, faz truque e vem no vidro.
     // Fica FORA do estado do React porque muda a cada quadro.
-    if (!palcoRef.current) palcoRef.current = criarPalco({})
+    const palco = palcoRef.current
     let ultimo = 0
     const paint = (t) => {
+      // O timestamp do primeiro RAF pode preceder a pintura síncrona.
+      t = Math.max(ultimo, t)
       painter.clear()
       const dt = ultimo ? Math.min(120, t - ultimo) : 16
       ultimo = t
@@ -587,9 +621,11 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       const ol = olhar.current
       // O olhar volta ao normal sozinho depois que o dedo sai: ficar congelado
       // olhando pro canto e pior do que nao olhar.
-      const vivo = ol.ate > Date.now()
+      const reduzido = !!movimento?.matches
+      const tempoCena = reduzido ? 0 : t
+      const vivo = !reduzido && ol.ate > Date.now()
       const af = afago.current
-      af.forca = Math.max(0, af.forca - 0.02)
+      af.forca = Math.max(0, af.forca - dt * 0.0012)
       // Bichinho doente ou pra baixo NAO passeia: ele fica onde esta. Um
       // bicho doente correndo pela ilha seria a mesma mentira que a legenda da
       // casa dizia ("soneca na caminha", doente e com doze sujeiras).
@@ -598,17 +634,20 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       // mesmo jeito — o que ele não faz é sair correndo estando doente ou
       // faminto.
       const quieto = !!pet.sick || ['triste', 'faminto', 'imundo', 'sonolento'].includes(pet.mood)
-      const pos = quieto
-        ? { x: 0.5, z: 0.55, virado: 1, acao: null, estado: 'parado', perto: 0, lambida: 0 }
-        : palcoRef.current.passo(t, dt)
+      const reagindo = !pet.action && r.ate > t
+      const atual = reagindo ? { ...pet, action: r.acao, actionKey: r.ate } : { ...pet }
+      const acao = acaoDe(atual)
+      const chamado = acao === 'chamar' ? atual.actionKey ?? true : null
+      if (chamado !== null && chamado !== palco.chamado && !quieto && !reduzido) palco.cerebro.chamar()
+      palco.chamado = chamado
+      const parado = quieto || reduzido || acao === 'escovar' || !!pet.prop
+      if (!parado) palco.pos = palco.cerebro.passo(t, dt)
+      const pos = palco.pos
       const enq = enquadrar(pos, { w: painter.w, h: painter.h, escalaBase: escalaCena })
 
-      const atual = {
-        ...(r.ate > t ? { ...pet, action: r.acao } : pet),
-        mirar: vivo ? { dx: ol.dx, dy: ol.dy } : null,
-        carinho: af.forca,
-        acaoPalco: pos.acao,
-      }
+      atual.mirar = vivo ? { dx: ol.dx, dy: ol.dy } : null
+      atual.carinho = reduzido ? (reagindo && r.acao === 'feliz' ? 1 : 0) : af.forca
+      atual.acaoPalco = parado ? null : pos.acao
       const periodo = periodoDe(new Date().getHours())
       // O CHAO DA CENA E O MESMO EM QUE ELE PISA.
       //
@@ -618,7 +657,7 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       // atravessando a tela. Agora os dois saem da mesma constante; ver o
       // comentario dela em `petPalco.js`.
       desenharCena(painter, {
-        t,
+        t: tempoCena,
         chao: painter.h * CHAO_FUNDO,
         periodo,
         triste: !!pet.sick,
@@ -637,12 +676,14 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
         ctx.scale(-1, 1)
         ctx.translate(-enq.cx, 0)
       }
-      const marcos = drawPet(painter, atual, t, enq.escala, { cx: enq.cx, chao: enq.chao })
+      const marcos = drawPet(painter, atual, t, enq.escala, enq, palco.motor)
       ctx.restore()
+      palco.alvo = { marcos, cx: enq.cx, chao: enq.chao, virado: pos.virado,
+        cauda: medida.caudaL * enq.escala, orelhaLonga: medida.orelha === 'longa' }
 
       // A grama da frente entra DEPOIS: o bichinho passa atras dela, e e essa
       // camada que tira a cena do "figurinha colada no vidro".
-      desenharFrente(painter, { t, periodo })
+      desenharFrente(painter, { t: tempoCena, periodo })
       // ...e a lambida vem por ULTIMO, porque ela acontece NO vidro, na frente
       // de tudo — inclusive da grama.
       //
@@ -654,7 +695,7 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       // chao e a altura do focinho, e o deslocamento lateral acompanha o lado
       // pra onde ele esta virado. Vale pra qualquer especie e qualquer tamanho,
       // que e o motivo de sair da medida e nao de um numero fixo.
-      if (pos.lambida > 0 && marcos?.focinho) {
+      if (!parado && pos.lambida > 0 && marcos?.focinho) {
         // A ANCORA SAI DO DESENHO, e nao de uma fracao da altura.
         //
         // Duas tentativas erradas antes desta, e as duas pelo mesmo motivo —
@@ -687,9 +728,16 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       }
     }
     const loop = (t) => {
-      if (!alive) return
       paint(t)
-      frame = requestAnimationFrame(loop)
+      if (!movimento?.matches) frame = requestAnimationFrame(loop)
+      else if (reacao.current.ate > t) {
+        vencimento = setTimeout(repintar, reacao.current.ate - t + 1)
+      }
+    }
+    function repintar() {
+      cancelAnimationFrame(frame)
+      clearTimeout(vencimento)
+      loop(performance.now())
     }
 
     // Um quadro DESENHADO NA HORA, antes de pedir o primeiro `requestAnimationFrame`.
@@ -699,9 +747,15 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
     // app aberto e minimizado). Sem este desenho imediato, quem volta pro app
     // encontra um retangulo VAZIO ate o navegador resolver animar de novo — e
     // o cenario parece quebrado, quando na verdade so nao chegou a ser pintado.
-    paint(performance.now())
-    frame = requestAnimationFrame(loop)
-    return () => { alive = false; cancelAnimationFrame(frame) }
+    repintarRef.current = () => { if (movimento?.matches) repintar() }
+    movimento?.addEventListener('change', repintar)
+    repintar()
+    return () => {
+      movimento?.removeEventListener('change', repintar)
+      repintarRef.current = null
+      clearTimeout(vencimento)
+      cancelAnimationFrame(frame)
+    }
     // `res` entra aqui: sem ele o canvas continuaria no tamanho antigo depois de
     // a medida mudar, e o desenho sairia recortado.
   }, [pet, res, altura])
@@ -722,6 +776,31 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
     // pra baixo o tempo todo.
     const dy = ((e.clientY - caixa.top) / caixa.height - 0.38) * 2
     return { dx: Math.max(-1, Math.min(1, dx)), dy: Math.max(-1, Math.min(1, dy)) }
+  }
+
+  // As regiões seguem a última pose desenhada, inclusive quando ele vai ao
+  // fundo do palco ou se vira. A margem de toque é medida em pixels de tela.
+  function regiaoDoToque(e) {
+    const alvo = palcoRef.current?.alvo
+    if (!alvo) return null
+    const canvas = ref.current
+    const caixa = canvas.getBoundingClientRect()
+    const sx = canvas.width / caixa.width
+    const sy = canvas.height / caixa.height
+    const px = (e.clientX - caixa.left) * sx
+    const x = alvo.virado < 0 ? 2 * alvo.cx - px : px
+    const y = (e.clientY - caixa.top) * sy
+    const m = alvo.marcos
+    const [hx, hy] = m.cabeca
+    const [bx, by] = m.corpo
+    const topo = hy - m.cabecaA * (alvo.orelhaLonga ? 2 : 0.95)
+    if (Math.abs(x - hx) < m.cabecaL * 0.72 + 6 * sx &&
+        y >= topo - 6 * sy && y <= hy + m.cabecaA * 0.46) return 'cocar'
+    const dentro = x >= bx - m.corpoL * 0.55 - alvo.cauda - 5 * sx &&
+      x <= bx + m.corpoL * 0.62 + 6 * sx &&
+      y >= by - m.corpoA * 0.75 - 6 * sy && y <= alvo.chao + 6 * sy
+    if (!dentro) return null
+    return y > by + m.corpoA * 0.25 ? 'rolar' : 'feliz'
   }
 
   /**
@@ -748,7 +827,7 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
     // sequencia de carinhos, a reacao de "feliz" ficava por cima da cena de
     // comer, e ainda saia uma chamada de carinho no servidor que a pessoa nunca
     // pediu. Quem esta com a mao ocupada nao esta fazendo carinho.
-    if (arrastando) return
+    if (arrastando || toqueNoCenario.current || !regiaoDoToque(e)) return
     const af = afago.current
     const agora = performance.now()
     const dist = af.ultimo ? Math.hypot(e.clientX - af.px, e.clientY - af.py) : 0
@@ -761,6 +840,7 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
       af.andado = 0
       af.forca = Math.min(1.6, af.forca + 0.5)
       if (!pet.sick) reacao.current = { ate: agora + 1200, acao: 'feliz' }
+      repintarRef.current?.()
       // O carinho de verdade nao e a cada trechinho: seria uma chuva de
       // chamadas no servidor enquanto o dedo anda.
       if (agora - af.premiado > 4000) {
@@ -772,38 +852,36 @@ export default function PetCanvas({ pet, onPoke, arrastando = false, preencher =
   }
 
   function soltar() {
+    toqueNoCenario.current = false
     afago.current.ultimo = 0
     afago.current.andado = 0
   }
 
   function tocar(e) {
     const canvas = ref.current
-    if (!canvas) return
+    if (!canvas || arrastando) return
     olhar.current = { ...direcao(e), ate: Date.now() + 2600 }
     // Tocar LONGE dele e chamar; tocar NELE e mexer com ele. E o mesmo gesto
     // com dois sentidos, separados pela distancia — que e como funciona com
     // bicho de verdade.
-    const caixaC = canvas.getBoundingClientRect()
-    const fx = (e.clientX - caixaC.left) / caixaC.width
-    const fy = (e.clientY - caixaC.top) / caixaC.height
-    if (Math.hypot(fx - 0.5, fy - 0.62) > 0.34) {
-      palcoRef.current?.chamar()
+    const regiao = regiaoDoToque(e)
+    if (!regiao) {
+      toqueNoCenario.current = true
+      if (onCall) {
+        onCall()
+        return
+      }
+      reacao.current = { ate: performance.now() + 850, acao: pet.sick ? 'doente' : 'chamar' }
+      repintarRef.current?.()
       window.casalSound?.('pet', `${pet.species}:feliz`)
       return
     }
     afago.current.px = e.clientX
     afago.current.py = e.clientY
     afago.current.ultimo = performance.now()
-    const caixa = canvas.getBoundingClientRect()
-    const y = (e.clientY - caixa.top) / caixa.height
-    const acao = pet.sick
-      ? 'triste'
-      : y < 0.42
-        ? 'cocar'            // cabeca: ele coca junto
-        : y < 0.72
-          ? 'feliz'          // corpo: pulo de alegria
-          : 'rolar'          // barriga: deita e rola
+    const acao = pet.sick ? 'triste' : regiao
     reacao.current = { ate: performance.now() + (acao === 'rolar' ? 2000 : 1500), acao }
+    repintarRef.current?.()
     window.casalSound?.('pet', `${pet.species}:${pet.sick ? 'doente' : acao === 'triste' ? 'triste' : 'feliz'}`)
     onPoke?.(acao)
   }

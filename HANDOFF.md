@@ -4378,3 +4378,23 @@ Publicado no Coolify pelo commit `fe6dec4` (deploy
 `sslip.io` e `nip.io` devolveram HTTPS 200 em `/`, no bundle e em `/api/health`,
 e ambos serviram `index-GHRDRhyy.js`, a proteção do laço da cidade e o service
 worker `casal-v11`.
+
+### 9.41 Planta, construção e bichinhos em dois aparelhos (30/11/2026)
+
+A planta de `cf98d67` tinha mudado as origens dos cinco cômodos e as portas em relação a `5cc4d14`. O catálogo volta à planta aprovada na seção 9.37. A inicialização atualiza as origens por código. Os móveis continuam nas coordenadas locais do cômodo, com a mesma identificação, revisão e acabamento. O smoke simula uma instalação com a planta intermediária e compara o layout decorado antes e depois.
+
+O editor guarda um rascunho por sessão de edição, identificado pelo cômodo e pela revisão de origem. Ao cancelar, troca de cômodo ou desfazer, a câmera e a seleção continuam coerentes. O inventário é do casal. O servidor serializa a gravação da casa e aplica os limites de quantidade entre cômodos. Um segundo aparelho com uma revisão antiga recebe conflito. O editor indica a alteração e permite recarregar o cômodo.
+
+As peças novas são a divisória ripada, a cerca de madeira, o canto de cerca, o arco de pedra e a floreira de lavanda. Duas cópias compradas da cerca, divisória ou floreira podem ser encaixadas pelo comando de extensão do editor. A peça precisa caber na orientação atual, respeitando portas e ocupação. O arco de pedra é decorativo e ocupa duas células. A bancada geométrica cobre os 61 desenhos em quatro direções e a planta tem testes para as oito combinações de expansão.
+
+O desenho continua isométrico em Canvas 2D. A biblioteca tween.js 25.0.0 faz as transições da pose de cada morador. Os seis bichos têm 24 clipes e respeitam movimento reduzido. O palco e a casa compartilham as animações. O bichinho visita pontos de interesse acessíveis e reage a um toque no próprio corpo no lote. Chamar e escovar são ações compartilhadas. O servidor mantém os prazos por animal. A escovação recupera até quatro pontos de higiene a cada quatro horas. O chamado tem intervalo de 30 segundos. Os passos e as vozes usam as gravações já licenciadas do projeto, com variação por espécie.
+
+Corrida e Bolinha conservam o estado ao trocar de minijogo ou colocar o app em segundo plano. A retomada é manual e o placar considera somente o tempo jogado. A leitura do chat e dos avisos e a atualização da presença deixam de disputar um snapshot antigo no SQLite. O cache `casal-v12` guarda o JavaScript e o CSS na instalação inicial para reabrir a interface após perder a conexão.
+
+Validação em banco descartável e perfis separados:
+
+- `.venv/Scripts/python.exe smoke_test.py` na pasta backend passou de 899 para 937 verificações. Os oito testes específicos de concorrência e construção passaram. A concorrência da casa também foi exercitada em PostgreSQL 16.
+- `npm test` na pasta web passou nos 24 testes. Áudio adicional em Firefox e a reserva sem Web Audio em WebKit também passaram. Build web e APK aprovados e auditoria npm sem achados.
+- Dois perfis em Chrome móvel emulado compraram, giraram, estenderam e salvaram cercas. A posição do sofá e a decoração dos outros cômodos foram comparadas após reabrir. Escovar e chamar chegaram ao outro perfil. As 16 telas renderizaram e a interface reabriu sem rede.
+- A camada animada da cidade tinha atores em cinco amostras ao longo de 40 segundos. Um perfil enviou AAC/M4A e vídeo MOV reais e o outro reproduziu as duas mensagens até o fim.
+- APK local `releases/NossoApp-casal-1.1-android.apk`, versão 1.1, código 2, com o mesmo certificado do APK anterior. Testes móveis desta rodada foram feitos em navegador emulado. Permissões do sistema, áudio no alto-falante e rede da operadora nos aparelhos do casal ainda dependem de teste físico.

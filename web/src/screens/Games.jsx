@@ -8,6 +8,7 @@ import { definirMudo, estaMudo } from '../jogoAudio'
 import GameCozinha from './GameCozinha'
 import GameMemoria from './GameMemoria'
 import GameNaval from './GameNaval'
+import useRelogioJogoPet from './useRelogioJogoPet'
 
 /**
  * Os jogos do bichinho.
@@ -30,6 +31,8 @@ const SPOTS = [
   [25, 40], [70, 43], [42, 15], [8, 48], [82, 29], [48, 67],
 ]
 
+const intervaloBolinha = pontos => Math.max(420, 900 - pontos * 28)
+
 export default function Games() {
   const [pet, setPet] = useState(null)
   const [carregouPet, setCarregouPet] = useState(false)
@@ -44,14 +47,16 @@ export default function Games() {
   const casco = useRef(null)
 
   // bolinha
-  const [playing, setPlaying] = useState(false)
+  const relogio = useRelogioJogoPet(jogo === 'bolinha')
+  const { fase, tempo, jogando } = relogio
+  const playing = fase === 'jogando'
   const [time, setTime] = useState(20)
   const [score, setScore] = useState(0)
   const [combo, setCombo] = useState(0)
   const [lives, setLives] = useState(3)
   const [target, setTarget] = useState(0)
-  const [clock, setClock] = useState(Date.now())
-  const started = useRef(0)
+  const proximaTroca = useRef(0)
+  const bolaRef = useRef(null)
   // O identificador DA PARTIDA. Vai junto do placar pra que o toque duplo no
   // fim nao pague duas vezes pela mesma partida — agora que toda partida paga,
   // essa diferenca virou dinheiro.
@@ -65,37 +70,36 @@ export default function Games() {
       .catch(() => setPet(null))
       .finally(() => setCarregouPet(true))
   }, [])
-  useEffect(() => { const id = setInterval(() => setClock(Date.now()), 4000); return () => clearInterval(id) }, [])
   useEffect(() => {
     if (!playing) return
-    const id = setInterval(() => setTime((v) => Math.max(0, v - 1)), 1000)
-    return () => clearInterval(id)
+    bolaRef.current?.focus({ preventScroll: true })
   }, [playing])
   useEffect(() => {
     if (!playing) return
-    const speed = Math.max(420, 900 - score * 28)
-    const id = setInterval(() => {
-      if (!caught.current) { setLives((v) => Math.max(0, v - 1)); setCombo(0) }
-      caught.current = false
-      setTarget((v) => (v + 3 + Math.floor(Math.random() * 5)) % SPOTS.length)
-    }, speed)
-    return () => clearInterval(id)
-  }, [playing, score])
+    let id
+    function atualizar() {
+      if (!jogando()) return
+      const agora = tempo()
+      setTime(Math.max(0, 20 - Math.floor(agora / 1000)))
+      if (agora >= 20000) return
+      if (agora >= proximaTroca.current) {
+        if (!caught.current) { setLives(v => Math.max(0, v - 1)); setCombo(0) }
+        caught.current = false
+        setTarget(v => (v + 3 + Math.floor(Math.random() * 5)) % SPOTS.length)
+        proximaTroca.current = agora + intervaloBolinha(score)
+      }
+      const atraso = Math.min(1000 - agora % 1000, proximaTroca.current - agora)
+      id = setTimeout(atualizar, Math.ceil(atraso))
+    }
+    atualizar()
+    return () => clearTimeout(id)
+  }, [playing, score, jogando, tempo])
 
   useEffect(() => {
-    if (!(playing && (time === 0 || lives === 0 || score >= 12) && !sent.current)) return
+    if (fase === 'pronto' || sent.current || (time > 0 && lives > 0 && score < 12)) return
     sent.current = true
-    setPlaying(false)
-    setSending(true)
-    api.post('/api/pet/game', { game: 'bolinha', score, duration_ms: Math.max(5000, Date.now() - started.current), match_id: partidaId.current })
-      .then((x) => {
-        setPet(x.pet)
-        window.casalSound?.('success')
-        setStatus({ kind: 'ok', text: `${pet?.name || 'Seu bichinho'} fez ${score} pontos!` })
-      })
-      .catch((e) => setStatus({ kind: 'error', text: e.message }))
-      .finally(() => setSending(false))
-  }, [time, lives, score, playing, pet?.name])
+    guardarResultado('bolinha', score, Math.max(5000, Math.min(20000, relogio.encerrar())), partidaId.current)
+  }, [time, lives, score, fase])
 
   // ---------------------------------------------------------------- tela cheia
   const sair = useCallback(() => {
@@ -134,35 +138,33 @@ export default function Games() {
     setTarget(Math.floor(Math.random() * SPOTS.length))
     setTime(20); setStatus(null)
     sent.current = false; caught.current = true
-    started.current = Date.now()
+    proximaTroca.current = intervaloBolinha(0)
     partidaId.current = `b${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    setPlaying(true)
+    relogio.iniciar()
     window.casalSound?.('game')
   }
   function hit() {
-    if (!playing) return
+    if (!jogando() || tempo() >= 20000 || lives === 0 || score >= 12) return
     caught.current = true
+    proximaTroca.current = tempo() + intervaloBolinha(score + 1)
     setScore((v) => Math.min(12, v + 1))
     setCombo((v) => v + 1)
     setTarget((v) => (v + 5) % SPOTS.length)
     window.casalSound?.('game')
   }
 
-  /** Fim de corrida: manda o placar pro servidor, que é quem paga. */
-  async function terminouCorrida(pontos, duracao) {
+  async function guardarResultado(game, pontos, duracao, matchId) {
     setSending(true)
     try {
-      const r = await api.post('/api/pet/game', { game: 'corrida', score: pontos, duration_ms: duracao, match_id: `c${pontos}-${duracao}` })
+      const r = await api.post('/api/pet/game', { game, score: pontos, duration_ms: duracao, match_id: matchId })
       setPet(r.pet)
       window.casalSound?.('success')
-      setStatus({
-        kind: 'ok',
-        text: r.coins
-          ? `${pontos} petiscos! Vocês ganharam ${r.coins} Corações — o prêmio é uma vez por dia.`
-          : `${pontos} petiscos! ${pet.name} ficou mais feliz.`,
-      })
+      const unidade = game === 'corrida' ? 'petisco' : 'ponto'
+      const placar = `${pontos} ${unidade}${pontos === 1 ? '' : 's'}!`
+      const premio = r.coins ? `Vocês ganharam ${r.coins} Corações.` : `${r.pet.name} ficou mais feliz.`
+      setStatus({ game, kind: 'ok', text: `${placar} ${premio}` })
     } catch (e) {
-      setStatus({ kind: e.status === 409 ? 'warn' : 'error', text: e.message })
+      setStatus({ game, kind: e.status === 409 ? 'warn' : 'error', text: e.message })
     }
     setSending(false)
   }
@@ -191,7 +193,7 @@ export default function Games() {
     naval: 'Batalha naval', cozinha: 'Cozinha do Amor',
   }
 
-  const corrida = pet && (cansado
+  const corrida = pet && (energia < 10
     ? (
       <div className="card center">
         <Icon name="paw" size={40} />
@@ -202,7 +204,9 @@ export default function Games() {
         </p>
       </div>
     )
-    : <PetRunner pet={pet} aoTerminar={terminouCorrida} telaCheia={cheia} />)
+    : <PetRunner pet={pet} ativo={jogo === 'corrida'} enviando={sending} telaCheia={cheia}
+        aoComecar={() => setStatus(null)}
+        aoTerminar={(pontos, ms, id) => guardarResultado('corrida', pontos, ms, id)} />)
 
   const bolinha = pet && (
     <>
@@ -210,7 +214,7 @@ export default function Games() {
         <div className="game-hud">
           <strong>{score}/12</strong>
           <span>combo ×{combo}</span>
-          <span>{'●'.repeat(lives)}{'○'.repeat(3 - lives)}</span>
+          <span role="img" aria-label={`${lives} de 3 vidas`}>{'●'.repeat(lives)}{'○'.repeat(3 - lives)}</span>
           <span>{time}s</span>
         </div>
         <div className="game-bush bush-a" />
@@ -218,17 +222,21 @@ export default function Games() {
         <PetCanvas pet={pet} />
         {playing && (
           <button
+            ref={bolaRef}
             className="game-ball"
             aria-label="Pegar bolinha"
             style={{ left: `${left}%`, top: `${top}%` }}
             onClick={hit}
+            onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }}
           />
         )}
         {playing && combo >= 4 && <div className="game-perfect">Combo! Está ficando rápido.</div>}
+        {fase === 'pausado' && <div className="runner-overlay" role="status"><strong>Bolinha pausada</strong></div>}
       </div>
-      <button className="btn btn-primary btn-block" disabled={playing || sending || cansado} onClick={start}>
+      <button className="btn btn-primary btn-block" disabled={sending || cansado}
+        onClick={playing ? relogio.pausar : fase === 'pausado' ? relogio.continuar : start}>
         <Icon name="game" size={18} />
-        {playing ? 'Pegando...' : sending ? 'Guardando...' : cansado ? 'Cansado demais — dê comida ou deixe descansar' : 'Começar aventura'}
+        {sending ? 'Guardando...' : cansado ? 'Cansado demais — dê comida ou deixe descansar' : playing ? 'Pausar bolinha' : fase === 'pausado' ? 'Continuar bolinha' : 'Começar aventura'}
       </button>
     </>
   )
@@ -247,27 +255,14 @@ export default function Games() {
         </div>
       )
     }
-    if (jogo === 'corrida') {
-      return (
-        <>
-          {!cheia && (
-            <p className="muted small">
-              Ele corre sozinho — você escolhe a hora. Arraste pra cima pra pular,
-              pra baixo pra abaixar. Pedra e tronco se pulam; galho e abelha, só
-              abaixando.
-            </p>
-          )}
-          {corrida}
-        </>
-      )
-    }
+    if (jogo === 'corrida') return null
     if (jogo === 'bolinha') {
       return (
         <>
           {!cheia && (
             <p className="muted small">
-              Acerte antes que ela fuja. Três erros encerram a rodada; cada acerto
-              acelera o desafio.
+              Toque na bolinha ou aperte Enter quando ela estiver em foco.
+              Faça 12 pontos em até 20 segundos. Três erros encerram a rodada.
             </p>
           )}
           {bolinha}
@@ -313,7 +308,7 @@ export default function Games() {
             <button
               key={code}
               className={jogo === code ? 'active' : ''}
-              onClick={() => { setJogo(code); setStatus(null) }}
+              onClick={() => setJogo(code)}
             >
               {nome}
             </button>
@@ -321,7 +316,13 @@ export default function Games() {
         </div>
       )}
 
-      {status && <p className={`notice ${status.kind}`}>{status.text}</p>}
+      {status?.game === jogo && <p role="status" className={`notice ${status.kind}`}>{status.text}</p>}
+      {!semPet && (
+        <div style={{ display: jogo === 'corrida' ? 'contents' : 'none' }}>
+          {!cheia && <p className="muted small">Pule pedras e troncos. Abaixe para passar por galhos e abelhas.</p>}
+          {corrida}
+        </div>
+      )}
       {conteudo()}
     </div>
   )

@@ -269,11 +269,14 @@ def list_notifications(
 
 @avisos.post("/read")
 def mark_read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    user_id = user.id
+    # A autenticação abriu uma leitura. Comece a escrita em um snapshot novo.
+    db.rollback()
     now = utcnow()
     count = (
         db.query(Notification)
-        .filter(Notification.user_id == user.id, Notification.read_at.is_(None))
-        .update({Notification.read_at: now})
+        .filter(Notification.user_id == user_id, Notification.read_at.is_(None))
+        .update({Notification.read_at: now}, synchronize_session=False)
     )
     db.commit()
     return {"ok": True, "marked": count}

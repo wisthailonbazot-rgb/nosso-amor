@@ -125,6 +125,14 @@ const desistidos = new Set() // quem já falhou não é tentado a cada tiro
 const baixando = new Map()  // nome -> Promise, pra dois pedidos não virarem dois downloads
 
 const CHAVE_MUDO = 'casal:som-mudo'
+let mudoNaSessao = false
+let somenteNaMemoria = false
+const ouvintesMudo = new Set()
+
+export function aoMudarMudo(ouvinte) {
+  ouvintesMudo.add(ouvinte)
+  return () => ouvintesMudo.delete(ouvinte)
+}
 
 /**
  * Está no mudo?
@@ -136,11 +144,17 @@ const CHAVE_MUDO = 'casal:som-mudo'
  * motivo pequeno.
  */
 export function estaMudo() {
-  try { return localStorage.getItem(CHAVE_MUDO) === '1' } catch { return false }
+  if (somenteNaMemoria) return mudoNaSessao
+  try { return localStorage.getItem(CHAVE_MUDO) === '1' } catch { return mudoNaSessao }
 }
 
 export function definirMudo(mudo) {
-  try { localStorage.setItem(CHAVE_MUDO, mudo ? '1' : '0') } catch { /* aba privada */ }
+  mudoNaSessao = !!mudo
+  try {
+    localStorage.setItem(CHAVE_MUDO, mudo ? '1' : '0')
+    somenteNaMemoria = false
+  } catch { somenteNaMemoria = true }
+  for (const ouvinte of ouvintesMudo) ouvinte(mudoNaSessao)
   if (mudo) pararMusica()
   else if (musicaAtual) tocarMusica(musicaAtual)
 }

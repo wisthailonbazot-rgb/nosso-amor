@@ -33,7 +33,7 @@
 // colam esse canvas em tamanhos diferentes, e mudar a caixa quebraria os quatro
 // de uma vez, calados.
 
-import { mix, shade } from './pixel'
+import { mix, shade } from './pixel.js'
 
 export const OUT = '#33203a'
 
@@ -181,7 +181,8 @@ function passo(ph, alcance, altura, apoio = 0.62) {
     return { x: alcance * (1 - 2 * f), y: 0 }
   }
   const f = (ph - apoio) / (1 - apoio)
-  return { x: alcance * (-1 + 2 * f), y: -altura * Math.sin(f * Math.PI) }
+  const avanco = f * f * (3 - 2 * f)
+  return { x: alcance * (2 * avanco - 1), y: -altura * Math.sin(f * Math.PI) ** 2 }
 }
 
 // ------------------------------------------------------------------ especies
@@ -338,10 +339,9 @@ export const CLIPES = {
       q.cabecaAng = Math.sin(ph * TAU * 0.5) * 0.05
       q.caudaAmp = 0.35
       q.caudaOnda = ph * TAU
-      q.orelhaAng = Math.sin(ph * TAU + 1) * 0.06
-      // piscada: rapida e rara, no fim do ciclo. Olho que nunca pisca e a coisa
-      // que mais denuncia boneco — o olhar fica de vidro.
-      q.olhos = ph > 0.93 && ph < 0.97 ? 0.1 : 1
+      const escuta = Math.max(0, 1 - Math.abs(ph - 0.64) / 0.075)
+      q.orelhaAng = Math.sin(ph * TAU + 1) * 0.06 - escuta * escuta * 0.2
+      q.olhos = Math.min(1, 0.08 + Math.abs(ph - 0.95) / 0.035)
       return q
     },
   },
@@ -358,21 +358,24 @@ export const CLIPES = {
         q.corpoY = Math.abs(Math.sin(ph * TAU)) * -1.4
         q.cabecaX = Math.sin(ph * TAU) * 1.2   // pescoco de passaro bombando
       } else {
-        // Marcha diagonal: a pata da frente de um lado sai junto com a de tras
-        // do outro. E a marcha real de gato e cachorro, e ela sozinha ja da a
-        // leitura de "quatro patas" mesmo com a silhueta parada.
+        // A dianteira se solta pouco depois da traseira oposta. O gato pisa
+        // mais comprido, a capivara mantém mais tempo de apoio no chão.
         //  [0] tras-longe  [1] frente-longe  [2] tras-perto  [3] frente-perto
-        q.pes[0] = passo(ph, alc, alt)
-        q.pes[1] = passo(ph + 0.5, alc, alt)
-        q.pes[2] = passo(ph + 0.5, alc, alt)
-        q.pes[3] = passo(ph, alc, alt)
-        q.corpoY = Math.sin(ph * TAU * 2) * 0.9
+        const apoio = plano.codigo === 'capivara' ? 0.72 : 0.62
+        const alcance = plano.codigo === 'gato' ? alc * 1.22 : alc
+        q.pes[0] = passo(ph, alcance, alt, apoio)
+        q.pes[1] = passo(ph + 0.40, alcance, alt, apoio)
+        q.pes[2] = passo(ph + 0.50, alcance, alt, apoio)
+        q.pes[3] = passo(ph + 0.90, alcance, alt, apoio)
+        q.corpoY = Math.sin(ph * TAU * 2) * plano.pernaA * 0.06
         q.corpoAng = Math.sin(ph * TAU) * 0.03
         q.cabecaY = Math.sin(ph * TAU * 2 + 0.6) * 0.8
       }
       q.caudaAmp = 0.8
       q.caudaOnda = ph * TAU * 2
-      q.orelhaAng = Math.sin(ph * TAU * 2) * 0.16
+      q.orelhaAng = plano.orelha === 'caida'
+        ? Math.sin(ph * TAU * 2 - 0.8) * 0.32
+        : Math.sin(ph * TAU * 2) * 0.12
       return q
     },
   },
@@ -396,6 +399,11 @@ export const CLIPES = {
           : { x: ar * plano.pernaA * 0.22, y: -ar * plano.pernaA * 0.75 }
       }
       q.orelhaAng = -ar * 0.5 + 0.1            // orelha voa pra tras no pulo
+      if (plano.asa) {
+        q.asaAbrir = ar * 0.4
+        q.asaAng = -ar * 0.45
+        q.cabecaX = Math.sin(ph * TAU - 0.3) * 1.8
+      }
       q.caudaAmp = 0.5
       q.caudaOnda = ph * TAU
       return q
@@ -637,10 +645,14 @@ export const CLIPES = {
   },
 
   feliz: {
-    dur: 720,
+    dur: 940,
     pose(ph, plano) {
-      const q = CLIPES.brincar.pose(ph, plano)
-      q.boca = 'sorriso'
+      const q = CLIPES.pular.pose(ph, plano)
+      q.corpoY *= 0.72
+      q.cabecaAng = -0.12
+      q.caudaAng = -0.55
+      q.caudaAmp = 1.3
+      q.caudaOnda = ph * TAU * 3
       return q
     },
   },
@@ -663,6 +675,44 @@ export const CLIPES = {
       q.caudaAmp = 0.4
       q.caudaOnda = ph * TAU
       q.olhos = 0.35
+      return q
+    },
+  },
+
+  escovar: {
+    dur: 1300,
+    pose(ph, plano) {
+      const q = poseNeutra(plano)
+      // A pressão acompanha a passada da escova pelo dorso.
+      const pressao = (1 - Math.cos(ph * TAU)) / 2
+      q.corpoY = plano.pernaA * (0.08 + pressao * 0.14)
+      q.corpoAng = 0.08 + 0.12 * pressao
+      q.cabecaX = 1 + pressao * 1.8
+      q.cabecaAng = -0.18 - pressao * 0.16
+      q.orelhaAng = 0.25 + pressao * 0.18
+      q.olhos = 0.3 - pressao * 0.20
+      q.caudaAng = -0.25
+      q.caudaAmp = 0.55
+      q.caudaOnda = ph * TAU
+      q.asaAbrir = plano.asa ? 0.18 * pressao : 0
+      return q
+    },
+  },
+
+  chamar: {
+    dur: 690,
+    pose(ph, plano) {
+      // Passos curtos de aproximação, focinho levantado para quem chamou.
+      const q = plano.andar === 'passo' ? CLIPES.andar.pose(ph, plano) : CLIPES.saltitar.pose(ph, plano)
+      q.cabecaY -= plano.cabecaA * 0.19
+      q.cabecaX += plano.focinho * 0.28
+      q.cabecaAng = -0.25 + Math.sin(ph * TAU) * 0.05
+      q.orelhaAng = -0.38
+      q.caudaAng = -0.48
+      q.caudaAmp = 1.15
+      q.caudaOnda = ph * TAU * 2
+      q.asaAbrir = plano.asa ? 0.24 : 0
+      q.boca = 'aberta'
       return q
     },
   },
@@ -917,7 +967,11 @@ export function poseEm(acao, plano, tMs, vel = 1) {
   const clipe = CLIPES[nome]
   const dur = clipe.dur / Math.max(0.15, vel * (plano.velPasso || 1))
   const ph = ((tMs % dur) + dur) % dur / dur
-  const q = clipe.pose(ph, semEscala(plano))
+  return poseNaFase(nome, plano, ph)
+}
+
+export function poseNaFase(nome, plano, ph) {
+  const q = CLIPES[nome].pose(ph, semEscala(plano))
   q.clipe = nome
   q.fase = ph
   return q

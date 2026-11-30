@@ -36,7 +36,7 @@ export function buildHousePlan(source, sourceDoors = []) {
       if (edges.has(key)) return
       const otherCode = cells.get(cellKey(...(negative ? before : after)))
       const internal = otherCode && !byCode.get(otherCode)?.outdoor
-      edges.set(key, { key, axis, x, y, style: room.wall, door: portals.get(key),
+      edges.set(key, { key, axis, x, y, internal, style: room.wall, door: portals.get(key),
         // Cutaway: só as paredes de trás permanecem altas. As da frente e
         // divisórias viram rodapé espesso, jamais um painel caído sobre o piso.
         height: negative && !internal ? 2.4 : 0,

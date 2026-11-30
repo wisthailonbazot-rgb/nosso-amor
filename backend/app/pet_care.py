@@ -67,6 +67,27 @@ LEVEL_STEP = 60           # o nivel N->N+1 custa 60*N de experiencia
 MAX_LEVEL = 20
 
 PET_COOLDOWN_MIN = 240    # carinho de graca so de 4 em 4 horas
+CARE_INTERVAL = {"escovar": timedelta(hours=4), "chamar": timedelta(seconds=30)}
+
+
+def care_blocked(pet: Pet, action: str) -> str | None:
+    if action == "escovar":
+        if pet.hygiene >= 100:
+            return "Já está limpinho"
+        if pet.hygiene < LOW:
+            return "Precisa de banho"
+        return None
+    if pet.sick:
+        return "Precisa de cuidados"
+    if pet.hunger < LOW:
+        return "Precisa comer"
+    if pet.energy < LOW:
+        return "Precisa descansar"
+    if pet.hygiene < LOW:
+        return "Precisa de banho"
+    if pet.happiness < LOW:
+        return "Precisa de carinho"
+    return None
 
 
 # ------------------------------------------------------------------ especie

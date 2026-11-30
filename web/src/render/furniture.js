@@ -147,6 +147,19 @@ function tools(p, item, origin) {
 const WOOD = '#8a5f3c'
 const WOOD_DARK = '#5f4028'
 
+// Cada célula da cerca tem um poste central. As travessas chegam até o
+// meio das bordas para o módulo reto e o canto encaixarem depois do giro.
+function fenceCell(k, x, corner) {
+  k.box(x + .38, .38, .24, .24, 0, .14, '#b7a38c')
+  k.box(x + .42, .42, .16, .16, .14, .48, WOOD)
+  k.box(x + .39, .39, .22, .22, .62, .07, '#bd9064')
+  for (const z of [.24, .47]) {
+    k.box(x, .45, .42, .1, z, .09, '#ac8054')
+    if (corner) k.box(x + .45, .58, .1, .42, z, .09, '#ac8054')
+    else k.box(x + .58, .45, .42, .1, z, .09, '#ac8054')
+  }
+}
+
 // ---------------------------------------------------------------- as formas
 export const SHAPES = {
   sofa(p, item, origin) {
@@ -909,6 +922,72 @@ export const SHAPES = {
     for (let y=.45;y<k.D-.25;y+=.45) k.flat(.35,y,k.W-.7,.03,.03,'rgba(235,252,255,.8)')
     k.box(.14,.14,.08,.45,.04,.38,'#b9b7b0')
     k.box(.14,.14+wave,.38,.08,.04,.08,'#d2d0ca')
+  },
+
+  slat_divider(p, item, origin) {
+    const k = tools(p, item, origin)
+    k.box(0, .41, k.W, .42, 0, .12, WOOD_DARK)
+    for (let x = .04; x < k.W; x += .25) {
+      k.box(x, .55, .17, .14, .12, .55, '#bc9164')
+    }
+    k.box(0, .51, k.W, .22, .67, .08, WOOD)
+  },
+
+  rail_fence(p, item, origin) {
+    const k = tools(p, item, origin)
+    for (let x = 0; x < k.W; x++) fenceCell(k, x, false)
+  },
+
+  fence_corner(p, item, origin) {
+    fenceCell(tools(p, item, origin), 0, true)
+  },
+
+  garden_arch(p, item, origin) {
+    const k = tools(p, item, origin)
+    // Em cada fiada, as pedras avançam sobre o vão até apoiar a chave.
+    const pair = (inset, y, width, depth, z, height, color) => {
+      for (const x of [inset, k.W - inset - width]) {
+        k.box(x, y, width, depth, z, height, color)
+      }
+    }
+    pair(0, .24, .35, .52, 0, .14, '#b9a089')
+    pair(0, .33, .28, .34, .14, .35, '#dac2a0')
+    pair(0, .28, .37, .44, .49, .11, '#bd9f81')
+    for (let course = 0; course < 3; course++) {
+      pair(.16 + course * .16, .36, .36, .28, .60 + course * .105, .105, '#ddc7a6')
+    }
+    k.box(.76, .33, k.W - 1.52, .34, .915, .11, '#cbac89')
+    k.box(k.W / 2 - .11, .30, .22, .40, 1.025, .055, '#bb795a')
+  },
+
+  lavender_planter(p, item, origin) {
+    const k = tools(p, item, origin)
+    k.box(.12, .23, k.W - .24, .54, 0, .11, '#9e5944')
+    k.box(.08, .19, k.W - .16, .62, .11, .23, '#c57959')
+    k.box(.03, .14, k.W - .06, .72, .34, .10, '#dc9673')
+    k.box(.13, .23, k.W - .26, .54, .44, .03, '#66503c')
+    for (const [x, y] of [[.32, .48], [.76, .57], [1.19, .43], [1.64, .53]]) {
+      k.box(x - .14, y - .10, .28, .20, .47, .06, '#618568')
+      k.box(x - .09, y - .07, .18, .14, .53, .05, '#83a27a')
+      const base = k.screen(x, y, .58)
+      // Os três ramos se abrem em direções locais diferentes. Só os pares
+      // de pétalas são pixels; o caule e as folhas acompanham o giro do vaso.
+      for (const [dx, dy, z] of [[-.13, .06, .79], [.04, -.12, .83], [.16, .08, .82]]) {
+        const leaf = k.screen(x + dx * 1.2, y + dy * 1.2, .65)
+        const tip = k.screen(x + dx, y + dy, z)
+        k.overlay(() => {
+          p.line(...base, ...leaf, '#71946c')
+          p.line(...base, ...tip, '#476b54')
+          for (let bud = 0; bud < 4; bud++) {
+            const along = .56 + bud * .14
+            const bx = base[0] + (tip[0] - base[0]) * along
+            const by = base[1] + (tip[1] - base[1]) * along
+            p.rect(bx - 2 + bud % 2, by, 3, 2, '#84669f')
+            p.rect(bx, by - 1, 2, 2, '#c5a2db')
+          }
+        })
+      }
+    }
   },
 }
 

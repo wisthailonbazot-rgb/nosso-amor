@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { Link } from 'react-router-dom'
 
 import { api } from '../api'
 import { DIRECOES_DE_PAREDE, NA_PAREDE } from '../render/furniture'
-import { project, roomMetrics } from '../render/iso'
-import { WALL_HEIGHT } from '../render/room'
-import { criarPasseio, passearAte, pontosDeInteresse } from '../render/petWander'
 import HouseLotCanvas from '../render/HouseLotCanvas'
 import { roomDoorCells } from '../render/housePlan'
 import ItemPreview from '../components/ItemPreview'
@@ -26,258 +25,160 @@ export default function House() {
   const setBalance = useStore((s) => s.setBalance)
   const [data, setData] = useState(null)
   const [roomCode, setRoomCode] = useState('sala')
-  const [draft, setDraft] = useState([])
+  const [edit, setEdit] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [hover, setHover] = useState(null)
-  const [editing, setEditing] = useState(false)
   const [status, setStatus] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [reaction, setReaction] = useState(null)
+  const reactionTimeout = useRef(null)
   const dragging = useRef(null)
+  const requestNumber = useRef(0)
+  const savingRef = useRef(false)
+  const [history, setHistory] = useState([])
 
-
-  async function load(keepDraft = false) {
-    const next = await api.get('/api/house'); setData(next); setBalance(next.balance)
-    const room = next.rooms.find((r) => r.code === roomCode) || next.rooms[0]
-    if (!keepDraft) setDraft(room?.items || [])
-  }
-  useEffect(() => { load().catch((e) => setStatus({kind:'error',text:e.message})); return subscribe('house', (event) => {
-    if (editing) setStatus({kind:'warn',text:'Seu amor mexeu na casa. Salve ou cancele para recarregar.'})
-    else if (event?.room?.code === roomCode) { setData((old) => ({...old,rooms:old.rooms.map((r)=>r.code===roomCode?event.room:r)})); setDraft(event.room.items) }
-    else load().catch(()=>{})
-  }) }, [editing, roomCode])
-  useEffect(() => { const room=data?.rooms.find((r)=>r.code===roomCode); if(room&&!editing) setDraft(room.items) },[roomCode,data,editing])
-
-  const room = data?.rooms.find((r) => r.code === roomCode)
-  const lotRooms = useMemo(() => data?.rooms.map((r) => r.code === roomCode ? {...r,items:draft} : r) || [], [data?.rooms,roomCode,draft])
-  const reserved = useMemo(() => roomDoorCells(data?.rooms || [],data?.doors || [],roomCode),[data?.rooms,data?.doors,roomCode])
-  // ------------------------------------------------------------------ o bicho
-  // As celulas onde ele nao pode pisar. Recalculado quando a mobilia ou a
-  // sujeira muda; o passeio em si NAO e refeito, pra ele nao teleportar toda
-  // vez que voce arrasta um movel.
-  const bloqueadas = useMemo(() => {
-    const set = new Set()
-    if (!room) return set
-    for (const item of draft)
-      for (let r = item.row; r < item.row + item.d; r++)
-        for (let c = item.col; c < item.col + item.w; c++) set.add(`${c}:${r}`)
-    for (const m of room.mess) set.add(`${m.col}:${m.row}`)
-    return set
-  }, [room, draft])
-
-  const passeio = useRef(null)
-  const aqui = data?.pet?.chosen && room && data.pet.room_code === room.code
-
-  // Quem tem asa levanta voo de vez em quando; quem nao tem, nunca — pedir
-  // `voar` pra capivara devolveria o bicho boiando sem asa nenhuma.
-  const voador = ['passaro', 'dragao'].includes(data?.pet?.species)
-
-  // Quem está NESTE cômodo. O ativo entra sempre (é o que a tela cuida); os
-  // outros entram pelo `room_code` que cada um carrega.
-  //
-  // Antes só o ativo aparecia, e a casa com quatro bichinhos mostrava um. O
-  // dono pediu todos andando e interagindo — e faz sentido: eles moram lá, a
-  // sujeira de todos cai no mesmo chão, e ver a casa vazia com três bichos
-  // adotados é a casa mentindo.
-  const moradores = useMemo(() => {
-    if (!data?.pet || !room) return []
-    const lista = (data.pets || []).filter((p) => p.species)
-    if (!lista.length) return [{ ...data.pet, id: 0 }]
-    // O ATIVO usa o objeto completo (`data.pet`), que traz mess_count e o
-    // resto; os outros usam o resumo. Sem isso o ativo perderia informação que
-    // a tela já tinha.
-    return lista
-      .map((p) => (p.active ? { ...p, ...data.pet, id: p.id } : p))
-      .filter((p) => (p.room_code || 'sala') === room.code)
-  }, [data?.pet, data?.pets, room?.code])
+  const load = useCallback(async () => {
+    const request = ++requestNumber.current
+    const next = await api.get('/api/house')
+    if (request !== requestNumber.current) return
+    setData(next)
+    setBalance(next.balance)
+  }, [setBalance])
 
   useEffect(() => {
-    if (!aqui) { passeio.current = null; return }
-    const livre = (c, r) =>
-      c >= 0 && r >= 0 && c < room.w && r < room.h && !bloqueadas.has(`${c}:${r}`)
-    // recria so quando troca de comodo; dentro do mesmo comodo ele continua de
-    // onde estava, so respeitando os obstaculos novos
-    if (!passeio.current || passeio.current.comodo !== room.code) {
-      passeio.current = criarPasseio(
-        room.w, room.h, bloqueadas,
-        [Math.floor(room.w / 2), Math.floor(room.h / 2)],
-        draft, voador
-      )
-      passeio.current.comodo = room.code
-    } else {
-      passeio.current.livre = livre
-      // Os pontos de interesse sao recalculados junto com os obstaculos: mover
-      // a caminha e mudar PRA ONDE ele vai dormir. Sem esta linha ele andaria
-      // ate o lugar onde a caminha ESTAVA e dormiria no chao, sem erro nenhum.
-      passeio.current.interesses = pontosDeInteresse(draft, livre)
-      passeio.current.voador = voador
-    }
-  }, [aqui, room?.code, room?.w, room?.h, bloqueadas, draft, voador])
-
-  // A acao que ele esta fazendo agora. `reacao` e temporaria (o "Interagir"),
-  // o resto sai do estado dele — e por isso um bicho doente NAO aparece
-  // brincando feliz no meio da sala.
-  const [reacao, setReacao] = useState(null)
-
-  // O que ele esta fazendo, em palavras, saindo do proprio passeio.
-  //
-  // O passeio roda FORA do React de proposito (60 quadros por segundo nao podem
-  // virar `setState`). Entao a legenda le esse estado de tempos em tempos, e nao
-  // a cada quadro: 1,2 s e devagar o bastante pra nao pesar e rapido o bastante
-  // pra frase acompanhar o que se ve na tela.
-  const [afazer, setAfazer] = useState('')
-  useEffect(() => {
-    if (!aqui) { setAfazer(''); return }
-    const id = setInterval(() => setAfazer(passeio.current?.frase || ''), 1200)
-    return () => clearInterval(id)
-  }, [aqui])
-  const acaoDoBicho = () => {
-    if (reacao) return reacao
-    if (!data?.pet) return 'idle'
-    if (data.pet.sick) return 'doente'
-    if (data.pet.mood === 'sonolento') return 'dormir'
-    return null // null = deixa o passeio decidir entre andar e parar
-  }
-
-  // Um passeio por morador, guardado por id. Recriar a cada quadro faria todos
-  // recomeçarem do meio do cômodo a cada re-render do React.
-  const passeios = useRef(new Map())
-  useEffect(() => {
-    if (!room) return
-    const livre = (c, r) =>
-      c >= 0 && r >= 0 && c < room.w && r < room.h && !bloqueadas.has(`${c}:${r}`)
-    const vivos = new Set()
-    moradores.forEach((bicho, i) => {
-      vivos.add(bicho.id)
-      const guardado = passeios.current.get(bicho.id)
-      const voa = ['passaro', 'dragao'].includes(bicho.species)
-      if (!guardado || guardado.comodo !== room.code) {
-        // Cada um começa num canto diferente, senão os quatro nascem empilhados
-        // no meio da sala e levam alguns segundos pra se separar.
-        const inicio = [
-          Math.min(room.w - 1, 1 + (i * 2) % Math.max(1, room.w - 2)),
-          Math.min(room.h - 1, 1 + (i * 3) % Math.max(1, room.h - 2)),
-        ]
-        const novo = criarPasseio(room.w, room.h, bloqueadas, inicio, draft, voa)
-        novo.comodo = room.code
-        passeios.current.set(bicho.id, novo)
-      } else {
-        guardado.livre = livre
-        guardado.interesses = pontosDeInteresse(draft, livre)
-        guardado.voador = voa
-      }
+    const refresh = () => load().catch(e => setStatus({kind:'error', text:e.message}))
+    refresh()
+    const unsubscribe = subscribe('house', refresh)
+    const unsubscribeResume = subscribe('resumed', refresh)
+    const unsubscribePet = subscribe('pet', next => {
+      if (!next?.id) return
+      if (!next.interaction) { refresh(); return }
+      setData(old => old && ({
+        ...old, pet:old.pets?.some(p => p.active && p.id === next.id) ? {...old.pet,...next} : old.pet,
+        pets:old.pets?.map(p => p.id === next.id ? {...p,...next} : p),
+      }))
+      clearTimeout(reactionTimeout.current)
+      setReaction({id:next.id, action:next.interaction.action, key:next.interaction.id})
+      reactionTimeout.current=setTimeout(() => setReaction(null),2600)
     })
-    // quem saiu do cômodo (ou foi dispensado) perde o passeio
-    for (const id of [...passeios.current.keys()]) {
-      if (!vivos.has(id)) passeios.current.delete(id)
+    return () => {
+      requestNumber.current++
+      unsubscribe()
+      unsubscribeResume()
+      unsubscribePet()
+      clearTimeout(reactionTimeout.current)
     }
-  }, [moradores, room?.code, room?.w, room?.h, bloqueadas, draft])
+  }, [load])
 
-  /** O estado dos OUTROS bichinhos (os que não estão sendo cuidados agora). */
-  function estadoDe(bicho) {
-    if (bicho.sick) return 'doente'
-    if (bicho.mood === 'sonolento') return 'dormir'
-    if (['triste', 'faminto', 'imundo'].includes(bicho.mood)) return 'triste'
-    return null
+  const savedRoom = data?.rooms.find(r => r.code === roomCode)
+  const editing = edit?.code === roomCode
+  const room = editing ? { ...savedRoom, ...edit } : savedRoom
+  const draft = room?.items || []
+  const lotRooms = useMemo(() => data?.rooms.map(r =>
+    edit?.code === r.code ? { ...r, ...edit } : r
+  ) || [], [data?.rooms, edit])
+  const reserved = useMemo(() =>
+    roomDoorCells(data?.rooms || [], data?.doors || [], roomCode),
+    [data?.rooms, data?.doors, roomCode])
+  const aqui = data?.pet?.chosen && data.pet.room_code === roomCode
+
+  function beginEdit() {
+    const { code, revision, items, floor, wall } = savedRoom
+    setEdit({ code, revision, items, floor, wall })
+    setSelectedId(null)
+    setStatus(null)
+    setHistory([])
   }
 
-  /**
-   * Quando dois se encontram, eles se OLHAM e reagem.
-   *
-   * É o pedido de "interagindo um com o outro", e é o mínimo que faz a casa
-   * parecer habitada em vez de ter vários bichos ignorando uns aos outros no
-   * mesmo cômodo. A conta é simples de propósito: quem está a menos de uma
-   * célula e meia de distância vira pro outro e troca a ação por uma social.
-   *
-   * Bicho doente ou triste NÃO entra na brincadeira — ele continua no estado
-   * dele. Um bicho doente pulando de alegria porque passou perto de outro seria
-   * a mesma mentira que a legenda da casa já contou uma vez.
-   */
-  function conversar(lista) {
-    for (let i = 0; i < lista.length; i++) {
-      for (let j = i + 1; j < lista.length; j++) {
-        const a = lista[i]
-        const b = lista[j]
-        const dist = Math.hypot(a.col - b.col, a.row - b.row)
-        if (dist > 1.6) continue
-        const ocupado = (x) => ['doente', 'triste', 'dormir'].includes(x.action)
-        // eles se encaram
-        if (!ocupado(a)) a.olhando = b.col > a.col ? 'direita' : 'esquerda'
-        if (!ocupado(b)) b.olhando = a.col > b.col ? 'direita' : 'esquerda'
-        // e reagem: quem está mais à esquerda cheira, o outro responde
-        if (!ocupado(a)) a.action = 'cocar'
-        if (!ocupado(b)) b.action = 'feliz'
-        a.juntos = true
-        b.juntos = true
-      }
-    }
-    return lista
+  function changeEdit(changes, remember = true) {
+    if (!editing || savingRef.current) return
+    if (remember) setHistory(previous => [...previous.slice(-29), edit])
+    setEdit(current => current?.code === roomCode ? { ...current, ...changes } : current)
   }
 
-  const scene = useMemo(
-    () =>
-      room
-        ? {
-            cols: room.w,
-            rows: room.h,
-            floor: room.floor,
-            wall: room.wall,
-            outdoor: room.outdoor,
-            // `pet` e uma FUNCAO, avaliada a cada quadro pelo desenho. Se fosse
-            // um objeto fixo, a posicao so mudaria quando o React re-renderizasse
-            // — ou seja, o bichinho voltaria a ficar parado.
-            // TODOS os bichinhos do cômodo, avaliados a cada quadro.
-            pets: (t) => {
-              const saida = []
-              for (const bicho of moradores) {
-                const passo = passeios.current.get(bicho.id)
-                if (!passo) continue
-                const ativo = bicho.id === data.pet.id
-                const forcado = ativo ? acaoDoBicho() : estadoDe(bicho)
-                passearAte(passo, t, forcado !== null)
-                saida.push({
-                  ...bicho,
-                  col: passo.col,
-                  row: passo.row,
-                  olhando: passo.olhando,
-                  // Tres origens, nesta ordem: o que a tela mandou (carinho,
-                  // doente), o que ele foi FAZER no movel (dormir na caminha,
-                  // comer no pote) e, por ultimo, andar ou estar parado.
-                  action: forcado || passo.acao || (passo.andando ? 'andar' : 'parado'),
-                })
-              }
-              return conversar(saida)
-            },
-            items: [
-              ...draft,
-              ...room.mess.map((m) => ({ ...m, id: `mess-${m.id}`, w: 1, d: 1, mess: true })),
-            ],
-          }
-        : null,
-    [room, draft, aqui, data?.pet, data?.pets, moradores, reacao, voador]
-  )
+  function setDraft(items) {
+    changeEdit({items})
+  }
+
+  function endEdit() {
+    setEdit(null)
+    setHistory([])
+    setSelectedId(null)
+    setHover(null)
+    dragging.current = null
+  }
+
+  function undo() {
+    if (!history.length || savingRef.current) return
+    setEdit(history[history.length - 1])
+    setHistory(history.slice(0, -1))
+    setSelectedId(null)
+  }
 
   async function save() {
-    setSaving(true); setStatus(null)
-    try { const result=await api.put(`/api/house/room/${room.code}/layout`,{revision:room.revision,floor:room.floor,wall:room.wall,items:draft.map(({code,col,row,dir=0})=>({code,col,row,dir}))}); setData((old)=>({...old,rooms:old.rooms.map((r)=>r.code===room.code?result.room:r)})); setDraft(result.room.items); setEditing(false); setStatus({kind:'ok',text:'A casa ficou assim para vocês dois.'}) }
-    catch(e){ setStatus({kind:'error',text:e.message}); if(e.status===409) await load() }
-    setSaving(false)
+    if (!editing || savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    setStatus(null)
+    try {
+      const result = await api.put(`/api/house/room/${edit.code}/layout`, {
+        revision: edit.revision, floor: edit.floor, wall: edit.wall,
+        items: edit.items.map(({code,col,row,dir=0}) => ({code,col,row,dir})),
+      })
+      // A GET started before the save can still arrive afterwards.
+      requestNumber.current++
+      setData(old => ({ ...old, rooms: old.rooms.map(r => r.code === result.room.code
+        && r.revision <= result.room.revision ? result.room : r) }))
+      endEdit()
+      setStatus({kind:'ok', text:`Decoração de ${room.name} salva.`})
+      await load().catch(() => setStatus({kind:'warn',text:'Decoração salva. Reabra a casa para atualizar o inventário.'}))
+    } catch (e) {
+      setStatus({kind:'error', text:e.status === 409
+        ? 'Este cômodo mudou no outro aparelho. Cancele para ver a versão salva.' : e.message})
+      if (e.status === 409) await load().catch(() => {})
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
   }
-  async function unlock(target) { try { const result=await api.post(`/api/house/room/${target.code}/unlock`); setBalance(result.balance); await load(); setRoomCode(target.code) } catch(e){setStatus({kind:'error',text:e.message})} }
-  async function finish(kind,value) { const changed={...room,[kind]:value}; setData((old)=>({...old,rooms:old.rooms.map((r)=>r.code===room.code?changed:r)})) }
+
+  async function unlock(target) {
+    try {
+      const result = await api.post(`/api/house/room/${target.code}/unlock`)
+      setBalance(result.balance)
+      await load()
+      setRoomCode(target.code)
+    } catch(e) { setStatus({kind:'error',text:e.message}) }
+  }
+  function finish(kind, value) { changeEdit({ [kind]: value }) }
+  const placedCounts = useMemo(() => {
+    const counts = new Map()
+    for (const r of lotRooms) {
+      for (const item of r.items) counts.set(item.code, (counts.get(item.code) || 0) + 1)
+    }
+    return counts
+  }, [lotRooms])
+  const remaining = spec => spec.owned - (placedCounts.get(spec.code) || 0)
+  const nextLocalId = useRef(0)
+  function place(spec, col, row, dir=0) {
+    const id = 'draft-' + ++nextLocalId.current
+    setDraft([...draft, { ...spec, id, col, row, dir, w:dir%2 ? spec.d : spec.w, d:dir%2 ? spec.w : spec.d }])
+    setSelectedId(id)
+    setStatus(null)
+  }
   function add(spec) {
-    const originallyHere=(room.items||[]).filter((i)=>i.code===spec.code).length
-    const elsewhere=Math.max(0,(spec.placed||0)-originallyHere)
-    if(draft.filter((i)=>i.code===spec.code).length>=spec.owned-elsewhere) {
+    if(remaining(spec) <= 0) {
       setStatus({kind:'error',text:`Vocês só têm ${spec.owned} de ${spec.name}. Para usar outro, compre na loja.`}); return
     }
-    for(let row=0;row<room.h;row++) for(let col=0;col<room.w;col++) if(fits({...spec,dir:0},col,row,room,draft,reserved)) { const id=`new-${Date.now()}`; setDraft([...draft,{...spec,id,col,row,dir:0}]); setSelectedId(id); return }
+    for(let row=0;row<room.h;row++) for(let col=0;col<room.w;col++) if(fits(spec,col,row,room,draft,reserved)) { place(spec,col,row); return }
     setStatus({kind:'error',text:'Não achei espaço livre para esse móvel.'})
   }
   function rotateSelected() {
     if (!selected) return
     const spec=data.catalog.find((x)=>x.code===selected.code)
     // Quadro só gira entre as paredes que EXISTEM. Ver `NA_PAREDE`.
-    const naParede=NA_PAREDE.has(spec?.shape)
+    if (!spec) return
+    const naParede=NA_PAREDE.has(spec.shape)
     const dir=naParede
       ? DIRECOES_DE_PAREDE[(DIRECOES_DE_PAREDE.indexOf(selected.dir)+1)%DIRECOES_DE_PAREDE.length]
       : (selected.dir+1)%4
@@ -290,76 +191,32 @@ export default function House() {
     try { const result=await api.post('/api/pet/move',{room_code:room.code}); setData((old)=>({...old,pet:{...old.pet,...result.pet},pets:old.pets?.map((p)=>p.active?{...p,...result.pet}:p)})); setStatus({kind:'ok',text:`${result.pet.name} veio para ${room.name.toLowerCase()}.`}) }
     catch(e){setStatus({kind:'error',text:e.message})}
   }
-  /**
-   * Carinho no bichinho dentro do cômodo.
-   *
-   * Aqui estava o "não funciona": o botão chamava direto o carinho, que tem
-   * descanso de 4 horas de propósito. Fora dessa janela o servidor recusava com
-   * 400, a tela pintava um erro vermelho e **nada acontecia com o bicho** — o
-   * botão parecia quebrado.
-   *
-   * O conserto não é tirar o descanso (ele existe pra o carinho não virar botão
-   * sem consequência, que é decisão travada). O conserto é separar as duas
-   * coisas: **a reação é sempre**, o **prêmio** é que tem hora. Encostar nele
-   * sempre faz ele pular e soltar coraçãozinho; só a alegria é que não sobe
-   * antes das 4 horas — e a tela diz isso sem parecer erro.
-   */
+  function reactToPet(pet) {
+    clearTimeout(reactionTimeout.current)
+    setReaction({id:pet.id, action:pet.sick ? 'triste' : 'feliz'})
+    window.casalSound?.('pet', pet.species)
+    reactionTimeout.current = setTimeout(() => setReaction(null), 1800)
+  }
+
   async function interactPet() {
-    setReacao('happy')
-    window.casalSound?.('pet', data.pet.species)
-    setTimeout(() => setReacao(null), 1800)
+    const active = data.pets?.find(p => p.active) || { ...data.pet, id:0 }
+    reactToPet(active)
     try {
       const result = await api.post('/api/pet/cuddle')
-      setData((old) => ({ ...old, pet: { ...old.pet, ...result.pet } }))
-      setStatus({ kind: 'ok', text: `${result.pet.name} adorou o carinho.` })
-    } catch (e) {
-      const descansando = e.status === 400 && /carinho/i.test(e.message || '')
-      setStatus({
-        kind: descansando ? 'warn' : 'error',
-        text: descansando
-          ? `${data.pet.name} retribuiu, mas já tinha ganhado carinho — o próximo rende de novo daqui a pouco.`
-          : e.message,
-      })
+      setData(old => ({ ...old, pet:{ ...old.pet, ...result.pet } }))
+      setStatus({kind:'ok', text:`${result.pet.name} adorou o carinho.`})
+    } catch(e) {
+      setStatus({kind:e.status === 400 ? 'warn' : 'error', text:e.message})
     }
-  }
-  /**
-   * Reacoes ao TOQUE no bichinho dentro do comodo.
-   *
-   * Sorteadas, e nao uma so, porque uma reacao unica vira botao: na terceira vez
-   * a pessoa ja sabe o que vai acontecer e para de encostar. `null` no fim
-   * devolve o controle pro passeio.
-   */
-  const REACOES = ['feliz', 'brincar', 'pular', 'rolar', 'implorar']
-
-  function cutucarNoComodo(tile) {
-    if (!aqui || !passeio.current) return false
-
-    // O acerto é medido em PIXEL, contra onde o bichinho está DESENHADO.
-    //
-    // A primeira versão comparava a célula do toque com a célula em que ele
-    // pisa, e não funcionava: o corpo é colado uns 42 px ACIMA dessa célula
-    // (ver `drawHousePet` em `room.js`). Quem toca no bichinho está tocando,
-    // pela grade, num pedaço de chão duas ou três linhas atrás dele — e o toque
-    // era descartado. Só pegava quem acertasse a sombra.
-    const m = roomMetrics(room.w, room.h, WALL_HEIGHT)
-    const [px, py] = project(passeio.current.col + 0.5, passeio.current.row + 0.5, 0.05, m.origin)
-    const dentro =
-      tile.x >= px - 30 && tile.x <= px + 30 &&
-      tile.y >= py - 46 && tile.y <= py + 8
-    if (!dentro) return false
-    const acao = data.pet.sick ? 'triste' : REACOES[Math.floor(Math.random() * REACOES.length)]
-    setReacao(acao)
-    window.casalSound?.('pet', data.pet.species)
-    clearTimeout(cutucarNoComodo.timer)
-    cutucarNoComodo.timer = setTimeout(() => setReacao(null), 1800)
-    return true
   }
 
   function selectRoom(code) {
+    if (code === roomCode) return
     if (editing && code !== roomCode) {
       setStatus({kind:'warn',text:'Salve ou cancele a decoração deste cômodo antes de selecionar outro.'})
       return
     }
+    setSelectedId(null)
     setRoomCode(code)
   }
 
@@ -371,35 +228,43 @@ export default function House() {
       if (!moving) selectRoom(tile.roomCode)
       return
     }
-    if(!editing) return
-    if(!moving){ const hit=[...draft].reverse().find((i)=>tile.col>=i.col&&tile.col<i.col+i.w&&tile.row>=i.row&&tile.row<i.row+i.d); dragging.current=hit?.id||null; setSelectedId(hit?.id||null); return }
-    const id=dragging.current; if(!id)return
-    const item=draft.find((i)=>i.id===id); const others=draft.filter((i)=>i.id!==id)
-    const ok=fits(item,tile.col,tile.row,room,others,reserved); setHover({...tile,w:item.w,d:item.d,ok}); if(ok)setDraft(draft.map((i)=>i.id===id?{...i,col:tile.col,row:tile.row}:i))
+    if (!editing || savingRef.current) return
+    if (!moving) {
+      const hit = [...draft].reverse().find(i =>
+        tile.col >= i.col && tile.col < i.col + i.w && tile.row >= i.row && tile.row < i.row + i.d)
+      dragging.current = hit && {
+        id:hit.id, dx:tile.col-hit.col, dy:tile.row-hit.row, moved:false,
+      }
+      setSelectedId(hit?.id ?? null)
+      return
+    }
+    const drag = dragging.current
+    const item = draft.find(i => i.id === drag?.id)
+    if (!item) return
+    const col = tile.col - drag.dx, row = tile.row - drag.dy
+    if (col === item.col && row === item.row) return
+    const ok = fits(item, col, row, room, draft.filter(i => i.id !== drag.id), reserved)
+    setHover({ ...tile, col, row, w:item.w, d:item.d, ok })
+    if (ok) {
+      changeEdit({items:draft.map(i => i.id === drag.id ? {...i,col,row} : i)}, !drag.moved)
+      drag.moved = true
+    }
   }
 
-  // O que ele esta fazendo, em palavras. O estado ruim vem ANTES do movel
-  // favorito: a legenda simpatica escondendo bichinho doente ja foi bug uma vez.
-  function fraseDoBicho() {
-    if (reacao) return {
-      feliz: 'todo feliz com o carinho', happy: 'todo feliz com o carinho',
-      brincar: 'querendo brincar com vocês', pular: 'pulando de alegria',
-      rolar: 'rolando de barriga pra cima', implorar: 'pedindo mais atenção',
-      triste: 'sem ânimo nem pra reagir',
-    }[reacao] || 'reagindo ao carinho'
-    if (data.pet.sick) return 'largado num canto, doente'
-    if (data.pet.mood === 'faminto') return 'rondando o comedouro, com fome'
-    if (data.pet.mood === 'imundo') return 'precisando muito de um banho'
-    if (data.pet.mood === 'sonolento') return 'tirando uma soneca'
-    if (data.pet.mood === 'triste') return 'quietinho, sentindo falta de vocês'
-    if (room.mess.length > 2) return 'sem saber onde pisar, de tanta sujeira'
-    // Nenhum estado ruim: agora da pra contar o que ele esta fazendo DE VERDADE,
-    // que sai do proprio passeio (dormindo na caminha, cavucando a planta).
-    return afazer || 'passeando pelo cômodo'
+  if (!data || !room) return status?.kind === 'error'
+    ? <div className="card" role="alert"><p>{status.text}</p><button className="btn" onClick={() => load().then(() => setStatus(null)).catch(e => setStatus({kind:'error',text:e.message}))}>Tentar de novo</button></div>
+    : <div className="full-center"><div className="spinner" /></div>
+  const selected=draft.find(i=>i.id===selectedId)
+  const selectedSpec=selected && data.catalog.find(s=>s.code===selected.code)
+  const extendable = ['rail_fence','slat_divider','lavender_planter'].includes(selected?.shape)
+  function extension(sign) {
+    // Comprimento físico da peça já girada; encaixa as extremidades na grade.
+    const horizontal=selected.dir % 2 === 0
+    return {
+      col:selected.col + (horizontal ? sign*selected.w : 0),
+      row:selected.row + (horizontal ? 0 : sign*selected.d),
+    }
   }
-
-  if(!data||!room||!scene) return <div className="full-center"><div className="spinner" /></div>
-  const selected=draft.find((i)=>i.id===selectedId)
 
   return (
     <>
@@ -424,7 +289,11 @@ export default function House() {
           editing={editing}
           hover={hover}
           selectedId={selectedId}
-          pets={data.pets?.length ? data.pets.map((p)=>p.active?{...p,...data.pet,id:p.id,reaction:reacao}:p) : [{ ...data.pet, id: 0, active: true, reaction:reacao }]}
+          pets={(data.pets?.length ? data.pets : [{...data.pet, id:0, active:true}]).map(p => ({
+            ...p, ...(p.active ? data.pet : {}), id:p.id, reaction:reaction?.id === p.id ? reaction.action : null,
+            actionKey:reaction?.id === p.id ? reaction.key : undefined,
+          }))}
+          onTapPet={reactToPet}
           onPickTile={pick}
           onReleaseTile={()=>{dragging.current=null;setHover(null)}}
         />
@@ -437,7 +306,7 @@ export default function House() {
           <span>
             <strong>{data.pet.name}</strong>{' '}
             {aqui
-              ? fraseDoBicho()
+              ? (reaction && reaction.id === data.pets?.find(p => p.active)?.id ? 'reagiu ao toque' : `está em ${room.name}`)
               : `está em ${data.rooms.find((r) => r.code === data.pet.room_code)?.name || 'outro cômodo'}`}
             .
           </span>
@@ -449,9 +318,63 @@ export default function House() {
         </div>
       )}
 
-      <div className="row" style={{ gap: 8, marginTop: 12 }}>{editing?<><button className="btn btn-ghost" onClick={()=>{setDraft(room.items);setEditing(false)}}>Cancelar</button><button className="btn btn-primary grow" disabled={saving} onClick={save}><Icon name="check" size={17}/>Salvar para nós dois</button></>:<button className="btn btn-ghost grow" onClick={()=>setEditing(true)}><Icon name="palette" size={17}/>Arrastar e decorar</button>}
+      <div className="row" style={{gap:8,marginTop:12}}>
+        {editing ? <>
+          <button className="btn btn-ghost" disabled={saving} onClick={() => { endEdit(); setStatus(null) }}>Cancelar</button>
+          <button className="btn btn-primary grow" disabled={saving || savedRoom.revision !== edit.revision} onClick={save}>
+            <Icon name="check" size={17}/> {saving ? 'Salvando…' : 'Salvar para nós dois'}
+          </button>
+        </> : <button className="btn btn-ghost grow" onClick={beginEdit}><Icon name="palette" size={17}/> Arrastar e decorar</button>}
       </div>
-      {editing&&<div className="house-editor card"><div className="finish-row"><label>Piso<select value={room.floor} onChange={(e)=>finish('floor',e.target.value)}>{data.floors.map((x)=><option key={x}>{x}</option>)}</select></label>{!room.outdoor&&<label>Parede<select value={room.wall} onChange={(e)=>finish('wall',e.target.value)}>{data.walls.map((x)=><option key={x}>{x}</option>)}</select></label>}</div>{selected&&<div className="selected-tools"><strong>{data.catalog.find((x)=>x.code===selected.code)?.name}</strong><button className="btn btn-sm" onClick={rotateSelected}>Girar</button><button className="btn btn-sm btn-danger" onClick={()=>{setDraft(draft.filter((i)=>i.id!==selected.id));setSelectedId(null)}}>Guardar</button></div>}<p className="card-title">Móveis de vocês</p><div className="furniture-tray">{data.catalog.filter((x)=>room.outdoor?x.subcategory==='quintal':x.subcategory!=='quintal').map((spec)=><button key={spec.code} onClick={()=>add(spec)}><ItemPreview item={{category:'house',metadata:{shape:spec.shape,width:spec.w,height:spec.d}}} scale={1}/><span>{spec.name}</span><small>{draft.filter((i)=>i.code===spec.code).length}/{spec.owned}</small></button>)}</div></div>}
+      {!editing && <Link className="btn btn-ghost btn-block" to="/loja?tab=house">Escolher peças na loja</Link>}
+      {editing && <fieldset disabled={saving} className="house-editor card">
+        <legend>Decorar {room.name}</legend>
+        {savedRoom.revision !== edit.revision && <p className="notice warn" role="status">O outro aparelho salvou uma mudança. Cancele para carregar a nova versão.</p>}
+        <button className="btn btn-sm" disabled={!history.length} onClick={undo}>Desfazer</button>
+        <div className="finish-row">
+          <label>Piso<select aria-label="Piso" value={room.floor} onChange={e => finish('floor', e.target.value)}>{data.floors.map(x => <option key={x}>{x}</option>)}</select></label>
+          {!room.outdoor && <label>Parede<select aria-label="Parede" value={room.wall} onChange={e => finish('wall', e.target.value)}>{data.walls.map(x => <option key={x}>{x}</option>)}</select></label>}
+        </div>
+        {draft.length > 0 && <label className="field"><span>Objetos neste cômodo</span>
+          <select value={selectedId ?? ''} onChange={e => setSelectedId(draft.find(i => String(i.id) === e.target.value)?.id ?? null)}>
+            <option value="">Escolha um objeto</option>
+            {draft.map(i => <option key={i.id} value={i.id}>{data.catalog.find(s => s.code === i.code)?.name || i.code} · coluna {i.col+1}, linha {i.row+1}</option>)}
+          </select>
+        </label>}
+        {selected && <>
+          <div className="selected-tools">
+            <button className="btn btn-sm" onClick={rotateSelected}>Girar</button>
+            <button className="btn btn-sm btn-danger" onClick={() => { setDraft(draft.filter(i => i.id !== selected.id)); setSelectedId(null) }}>Guardar</button>
+          </div>
+          {extendable && selectedSpec && <div className="field">
+            <span>Prolongar {selectedSpec.name.toLowerCase()} · {remaining(selectedSpec)} no inventário</span>
+            <div className="finish-row">{[-1,1].map(sign => {
+              const {col,row}=extension(sign)
+              const available=remaining(selectedSpec)>0 && fits(selected,col,row,room,draft,reserved)
+              return <button key={sign} className="btn btn-sm" disabled={!available}
+                onClick={() => place(selectedSpec,col,row,selected.dir)}>
+                {sign < 0 ? 'Estender antes' : 'Estender depois'}
+              </button>
+            })}</div>
+          </div>}
+          <div className="finish-row" role="group" aria-label="Mover uma casa na grade">
+            {[[-1,0,'↖'],[0,-1,'↗'],[1,0,'↘'],[0,1,'↙']].map(([dx,dy,arrow]) => {
+              const col=selected.col+dx, row=selected.row+dy
+              const allowed=fits(selected,col,row,room,draft.filter(i => i.id !== selected.id),reserved)
+              return <button key={arrow} type="button" className="btn btn-sm" aria-label={`Mover para coluna ${col+1}, linha ${row+1}`}
+                disabled={!allowed} onClick={() => setDraft(draft.map(i => i.id === selected.id ? {...i,col,row} : i))}>{arrow}</button>
+            })}
+          </div>
+        </>}
+        <p className="card-title">Móveis de vocês</p>
+        <div className="furniture-tray">{data.catalog.filter(s => room.outdoor ? s.subcategory === 'quintal' : s.subcategory !== 'quintal').map(spec => {
+          const available = remaining(spec)
+          return <button key={spec.code} disabled={available <= 0} onClick={() => add(spec)}>
+            <ItemPreview item={{category:'house',metadata:{shape:spec.shape,width:spec.w,height:spec.d}}} scale={1}/>
+            <span>{spec.name}</span><small>{available} para colocar</small>
+          </button>
+        })}</div>
+      </fieldset>}
       </>}
     </>
   )

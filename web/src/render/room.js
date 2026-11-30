@@ -9,6 +9,7 @@ import { drawItem } from './furniture'
 import { shade } from './pixel'
 import { Painter } from './pixel'
 import { drawPet } from './PetCanvas'
+import { animacaoNaCasa } from './petAnimation'
 
 export const WALL_HEIGHT = 3 // em unidades de altura
 
@@ -200,7 +201,9 @@ export function drawScene(p, scene, ui = {}, t = 0) {
   // seria o caminho fácil) deixaria todos colados por cima da cena.
   const varios = typeof scene.pets === 'function' ? scene.pets(t || 0) : scene.pets
   if (Array.isArray(varios)) {
-    for (const b of varios) if (b) fila.push({ ...b, semAviso: true, w: 1, d: 1, _pet: true })
+    for (const [i, b] of varios.entries()) {
+      if (b) fila.push({ ...b, chaveAnimacao: b.id ?? `morador-${i}`, semAviso: true, w: 1, d: 1, _pet: true })
+    }
   } else {
     const bicho = typeof scene.pet === 'function' ? scene.pet(t || 0) : scene.pet
     if (bicho) fila.push({ ...bicho, semAviso: true, w: 1, d: 1, _pet: true })
@@ -266,7 +269,8 @@ export function drawHousePet(p, pet, origin, t) {
   const sprite = drawHousePet.painter
   sprite.resize(PET_L, PET_A)
   sprite.clear()
-  drawPet(sprite, pet, t, PET_ESCALA)
+  const motor = animacaoNaCasa(p, pet.id ?? pet.chaveAnimacao ?? 'unico', t)
+  drawPet(sprite, pet, t, PET_ESCALA, null, motor)
 
   const ex = Math.round(x - PET_L / 2)
   const ey = Math.round(y - PET_A)

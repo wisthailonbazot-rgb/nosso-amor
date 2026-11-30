@@ -19,8 +19,6 @@ progressao em silencio:
 
 from __future__ import annotations
 
-import time
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
@@ -28,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from .. import catalog, economy, missions, pet_care, push
 from ..clock import utcnow
-from ..db import IS_SQLITE, get_db
+from ..db import get_db
 from ..models import InventoryItem, Room, RoomLayout, ShopItem, User
 from ..realtime import publish
 from ..schemas import moment_iso
@@ -115,6 +113,28 @@ def _placeable(db: Session) -> dict[str, dict]:
 
 
 # ------------------------------------------------------------------ leitura
+def _lock_house(db: Session) -> None:
+    """Primeira operação das rotas que podem criar ou alterar layouts."""
+    # current_user já leu o usuário. Encerra essa transação de leitura para
+    # adquirir a trava antes do primeiro snapshot da operação da casa.
+    db.rollback()
+    conn = db.connection()
+    if conn.dialect.name == "sqlite":
+        # app/db.py já emitiu BEGIN. Um UPDATE de zero linhas reserva a escrita
+        # até o commit, inclusive quando ainda não existe nenhum layout.
+        try:
+            conn.exec_driver_sql("UPDATE house_layout SET revision = revision WHERE 0")
+        except OperationalError as exc:
+            if not getattr(exc.orig, "sqlite_errorname", "").startswith("SQLITE_BUSY"):
+                raise
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "Casa ocupada. Tente novamente em instantes.") from exc
+    else:
+        # Há uma casa por banco. A trava cobre também cômodos sem layout e
+        # permite SELECTs comuns enquanto o editor valida a posse dos móveis.
+        conn.exec_driver_sql("LOCK TABLE house_layout IN SHARE ROW EXCLUSIVE MODE")
+
+
 def _layout_of(db: Session, room: Room) -> RoomLayout:
     layout = db.query(RoomLayout).filter(RoomLayout.room_id == room.id).first()
     if layout is None:
@@ -156,33 +176,11 @@ def _room_out(db: Session, room: Room, mess_by_room: dict[int, list]) -> dict:
 
 @router.get("")
 def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    user_id = user.id
-    # Esta leitura tem duas inicializacoes que realmente gravam: o decaimento
-    # dos bichinhos e o layout-padrao de qualquer comodo antigo que ainda nao o
-    # tenha. Os layouts antes eram criados DEPOIS do commit e acabavam desfeitos
-    # ao fechar a sessao; por isso toda abertura tentava inseri-los novamente.
-    #
-    # O WebSocket registra presenca no mesmo instante da primeira abertura. No
-    # SQLite da bancada, se ele ganhar a escrita entre nossa leitura e o flush,
-    # e preciso refazer a transacao inteira com um snapshot novo.
-    for attempt in range(5):
-        try:
-            pet = get_pet(db)
-            # todos envelhecem, nao so o que esta na tela
-            pet_care.decay_all(db)
-            rooms = db.query(Room).order_by(Room.sort_order, Room.id).all()
-            for room in rooms:
-                _layout_of(db, room)
-            db.commit()
-            break
-        except OperationalError as exc:
-            db.rollback()
-            locked = "database is locked" in str(exc).lower()
-            if not IS_SQLITE or not locked or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
-    else:
-        raise RuntimeError("tentativas de abertura da casa esgotadas")
+    _lock_house(db)
+    pet = get_pet(db)
+    pet_care.decay_all(db)
+    db.flush()
+    rooms = db.query(Room).order_by(Room.sort_order, Room.id).all()
 
     mess_by_room: dict[int, list] = {}
     for m in pet_care.pending_mess(db):
@@ -192,14 +190,15 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
 
     counts = _owned_counts(db)
     placeable = _placeable(db)
+    room_data = [_room_out(db, room, mess_by_room) for room in rooms]
     placed: dict[str, int] = {}
-    for room in rooms:
-        for entry in (_layout_of(db, room).grid_data or {}).get("items", []):
+    for room in room_data:
+        for entry in room["items"]:
             placed[entry["code"]] = placed.get(entry["code"], 0) + 1
-    return {
-        "rooms": [_room_out(db, room, mess_by_room) for room in rooms],
+    body = {
+        "rooms": room_data,
         "doors": catalog.DOORS,
-        "balance": economy.balance(db, user_id),
+        "balance": economy.balance(db, user.id),
         "floors": _styles_owned(db, "floor"),
         "walls": _styles_owned(db, "wall"),
         "catalog": [
@@ -244,11 +243,14 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
             "mess_count": sum(len(v) for v in mess_by_room.values()),
         },
     }
+    db.commit()
+    return body
 
 
 # ------------------------------------------------------------------ escrita
 @router.post("/room/{code}/unlock")
 def unlock(code: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    _lock_house(db)
     room = db.query(Room).filter(Room.code == code).first()
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse cômodo não existe")
@@ -283,6 +285,7 @@ def save_layout(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    _lock_house(db)
     room = db.query(Room).filter(Room.code == code).first()
     if room is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esse cômodo não existe")
@@ -308,8 +311,8 @@ def save_layout(
     # Quantos de cada item ja estao nos OUTROS comodos: o limite de "um movel,
     # um lugar" vale na casa inteira, nao por comodo.
     used_elsewhere: dict[str, int] = {}
-    for other in db.query(Room).filter(Room.id != room.id).all():
-        for item in ((db.query(RoomLayout).filter(RoomLayout.room_id == other.id).first() or RoomLayout()).grid_data or {}).get("items", []):
+    for (grid,) in db.query(RoomLayout.grid_data).filter(RoomLayout.room_id != room.id):
+        for item in (grid or {}).get("items", []):
             used_elsewhere[item["code"]] = used_elsewhere.get(item["code"], 0) + 1
 
     dirty = {(m.col, m.row) for m in pet_care.pending_mess(db, room.id)}
@@ -391,7 +394,7 @@ def save_layout(
     layout.revision += 1
     layout.updated_by = user.id
     missions.record(db, "house_save")
-    db.commit()
+    db.flush()
 
     mess_by_room: dict[int, list] = {}
     for m in pet_care.pending_mess(db, room.id):
@@ -399,6 +402,7 @@ def save_layout(
             {"id": m.id, "col": m.col, "row": m.row, "kind": m.kind}
         )
     body = _room_out(db, room, mess_by_room)
+    db.commit()
     # Tempo real: o outro ve o movel andar enquanto voce arrasta e solta.
     publish("house", {"reason": "layout", "room": body})
     return {"ok": True, "room": body}

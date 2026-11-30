@@ -4,12 +4,15 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from . import migrations, seed
 from .clock import utcnow
 from .config import CORS_ORIGINS, EXPOSE_DOCS, STORAGE_DIR
 from .db import Base, SessionLocal, engine, get_db
+from .models import User
 from .realtime import hub
 from .routers import auth as auth_router
 from .routers import (
@@ -134,6 +137,13 @@ def health() -> dict:
 
 
 # ------------------------------------------------------------------ tempo real
+def _record_presence(user_id: int) -> None:
+    # A primeira operação desta transação é uma escrita. Assim duas conexões
+    # simultâneas podem aguardar a vez mesmo com o SQLite em WAL.
+    with SessionLocal.begin() as db:
+        db.execute(update(User).where(User.id == user_id).values(last_seen_at=utcnow()))
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str = "") -> None:
     """Canal unico do app.
@@ -143,19 +153,14 @@ async def websocket_endpoint(ws: WebSocket, token: str = "") -> None:
     trafega em claro. O `?token=` fica no log do proxy, o que e aceitavel aqui:
     sao dois usuarios e o servidor e nosso.
     """
-    db: Session = SessionLocal()
     try:
-        user = user_from_token(db, token or None)
+        with SessionLocal() as db:
+            user_id = user_from_token(db, token or None).id
     except HTTPException:
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
-        db.close()
         return
 
-    user_id = user.id
-    user.last_seen_at = utcnow()
-    db.commit()
-    db.close()
-
+    await run_in_threadpool(_record_presence, user_id)
     await hub.connect(user_id, ws)
     try:
         while True:
@@ -168,14 +173,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = "") -> None:
         pass
     finally:
         await hub.disconnect(user_id, ws)
-        closing = SessionLocal()
-        try:
-            person = closing.get(type(user), user_id)
-            if person is not None:
-                person.last_seen_at = utcnow()
-                closing.commit()
-        finally:
-            closing.close()
+        await run_in_threadpool(_record_presence, user_id)
 
 
 # ------------------------------------------------------------------ midia

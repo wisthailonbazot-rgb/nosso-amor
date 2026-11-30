@@ -335,7 +335,7 @@ function aplicar(param, curva, quando, dur) {
  * `ctx` tem que estar rodando (o app só cria o AudioContext no primeiro toque).
  * `destino` permite ligar num nó de ganho externo; por padrão vai direto.
  */
-export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volume = 1 } = {}) {
+export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volume = 1, aoTerminar } = {}) {
   if (!ctx || ctx.state !== 'running') return
   const receita = VOZES[especie] || VOZES.gato
   const h = HUMORES[humor] || HUMORES.normal
@@ -455,6 +455,7 @@ export function vocalizar(ctx, especie, { humor = 'normal', destino = null, volu
       ruido.stop(fim + 0.03)
     }
 
+    if (aoTerminar && silaba === receita.silabas[receita.silabas.length - 1]) osc.onended = aoTerminar
     osc.start(quando)
     osc.stop(fim + 0.03)
 

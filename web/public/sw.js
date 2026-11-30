@@ -14,8 +14,8 @@
 // v9 acrescentou prazo máximo de rede em dados móveis. v10 renova a casca para
 // entregar chat com vídeo, cidade viva e as novas gravações dos bichinhos. v11
 // corrige o quadro animado da cidade e a abertura inicial da tela do bichinho.
-const CACHE = 'casal-v11'
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
+const CACHE = 'casal-v12'
+const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs) {
   const controller = new AbortController()
@@ -39,21 +39,31 @@ async function cachedShell() {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE)
+    await cache.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))
+    // O primeiro carregamento ainda não passa pelo worker. Guarde também as
+    // entradas do build antes de ativar a versão que vai atender sem rede.
+    const index = await cache.match('/index.html')
+    const html = await index.text()
+    const assets = new Set(Array.from(html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css))["']/g), match => match[1]))
+    await cache.addAll(Array.from(assets, path => new Request(path, {cache:'reload'})))
+    await self.skipWaiting()
+  })())
 })
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^casal-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   )
 })
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
-  if (event.request.method !== 'GET') return
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/ws')) return
   if (url.pathname.startsWith('/media')) return
 
@@ -72,6 +82,7 @@ self.addEventListener('fetch', (event) => {
         6500
       )
         .then((res) => {
+          if (res.status >= 500) return cachedShell()
           if (res.ok) {
             const copia = res.clone()
             caches.open(CACHE).then((c) => c.put('/index.html', copia))
@@ -114,7 +125,7 @@ self.addEventListener('fetch', (event) => {
       caches.open(CACHE).then((c) => c.put(event.request, copy))
     }
     return res
-  }).catch(() => caches.match(event.request)))
+  }).catch(async () => (await caches.match(event.request)) || Response.error()))
 })
 
 // ------------------------------------------------------------------ push

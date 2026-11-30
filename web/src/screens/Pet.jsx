@@ -9,6 +9,7 @@ import { drawPet } from '../render/PetCanvas'
 import { corDoCeuAgora } from '../render/petCena'
 import { Painter } from '../render/pixel'
 import { subscribe } from '../store'
+import './pet-cuidados-compartilhados.css'
 
 const STAT = {
   hunger: ['Barriguinha', 'bag'], happiness: ['Alegria', 'heart'],
@@ -20,7 +21,17 @@ const MOOD = {
   sonolento: 'sem energia', incomodado: 'incomodado com a sujeira', novo: 'esperando vocês',
 }
 
-function readyAt(value) { return !value || new Date(value).getTime() <= Date.now() }
+const CARE = [
+  { action: 'carinho', path: 'cuddle', label: 'Carinho', icon: 'heart' },
+  { action: 'escovar', path: 'brush', label: 'Escovar', icon: 'sparkle' },
+  { action: 'chamar', path: 'call', label: 'Chamar', icon: 'paw' },
+]
+
+function espera(readyAt, now) {
+  const seconds = Math.ceil((Date.parse(readyAt) - now) / 1000)
+  if (!(seconds > 0)) return ''
+  return seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`
+}
 
 /**
  * O retrato pequeno de um bichinho, pra fila de troca.
@@ -30,7 +41,7 @@ function readyAt(value) { return !value || new Date(value).getTime() <= Date.now
  * qualquer coisa que se ganhasse. O da vez continua animado no palco.
  */
 const CHIP = 46
-function PetChip({ dados, ativo, onTrocar }) {
+function PetChip({ dados, ativo, onTrocar, busy }) {
   const ref = useRef(null)
   useEffect(() => {
     const p = new Painter(ref.current)
@@ -48,6 +59,8 @@ function PetChip({ dados, ativo, onTrocar }) {
     <button
       className={`pet-chip ${ativo ? 'ativo' : ''} ${precisa ? 'precisa' : ''}`}
       onClick={() => !ativo && onTrocar(dados)}
+      disabled={!!busy}
+      aria-pressed={ativo}
       title={`${dados.name} · nível ${dados.level}${precisa ? ' · precisando de cuidado' : ''}`}
     >
       <canvas ref={ref} />
@@ -78,24 +91,119 @@ export default function Pet() {
   const [tab, setTab] = useState('comida')
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState(null)
+  const [scene, setScene] = useState(null)
+  const [now, setNow] = useState(Date.now)
+  const currentPet = useRef(null)
+  const sceneTimer = useRef(null)
+  const lastEvent = useRef(new Map())
+  const pending = useRef(false)
+  const mounted = useRef(false)
+
+  function showScene(next) {
+    clearTimeout(sceneTimer.current)
+    setScene(next)
+    sceneTimer.current = setTimeout(() => setScene(null), 2600)
+  }
+
+  const receivePet = useCallback((next) => {
+    if (!mounted.current) return
+    const event = next.interaction
+    const key = `${next.id}/${next.born_at}`
+    if (event && (lastEvent.current.get(key) || 0) >= event.id) return
+    if (currentPet.current?.id !== next.id) {
+      setScene(null)
+      setStatus(null)
+    }
+    currentPet.current = next
+    setPet(next)
+    setNow(Date.now())
+    setPets((list) => list.map((p) => p.id === next.id ? {
+      ...p, name: next.name, level: next.level, growth: next.growth,
+      mood: next.mood, sick: next.sick, worst: Math.min(...Object.values(next.stats)),
+    } : p))
+    if (!event) return
+    lastEvent.current.set(key, event.id)
+    showScene({ petId: next.id, action: event.action, actionKey: event.id })
+    const escovou = event.action === 'escovar'
+    setStatus({ kind: 'ok', text: escovou ? `Escovação feita. Higiene de ${next.name}: ${next.stats.hygiene}/100.` : `${next.name} ouviu o chamado!` })
+    window.casalSound?.('pet', `${next.species}:${next.sick ? 'doente' : 'feliz'}`, { volume: escovou ? 0.7 : 1 })
+  }, [])
 
   async function load() {
     setStatus(null)
     // Só /pet aplica o decaimento e grava `last_decay_at`; as listas são
     // somente leitura. Buscar o estado primeiro também garante que o retrato
     // nunca seja montado com inventário novo e estado antigo.
+    const previous = currentPet.current
     const state = await api.get('/api/pet')
     const [kinds, owned] = await Promise.all([api.get('/api/pet/species'), api.get('/api/pet/items')])
-    setPet(state.pet); setPets(state.pets || []); setSpecies(kinds.species); setItems(owned.items)
-    setStatus(state.since?.mess_born
-      ? { kind: 'warn', text: `${state.since.mess_born} sujeira nova apareceu na casa.` }
-      : null)
+    if (!mounted.current) return
+    setPets(state.pets || []); setSpecies(kinds.species); setItems(owned.items)
+    if (currentPet.current === previous) {
+      receivePet(state.pet)
+      if (state.since?.mess_born) setStatus({ kind: 'warn', text: `${state.since.mess_born} sujeira nova apareceu na casa.` })
+    }
   }
-  useEffect(() => { load().catch((e) => setStatus({ kind: 'error', text: e.message })); return subscribe('pet', (next) => setPet(next)) }, [])
-  // O item que ele esta usando AGORA, so pro desenho. Some sozinho depois da
-  // cena — e o que faz voce VER ele comendo a racao, roendo o osso ou correndo
-  // atras da bolinha, em vez de so o numero da barra subir.
-  const [emUso, setEmUso] = useState(null)
+  function reload() {
+    load().catch((e) => { if (mounted.current) setStatus({ kind: 'error', text: e.message }) })
+  }
+
+  useEffect(() => {
+    mounted.current = true
+    reload()
+    const unsubscribe = subscribe('pet', receivePet)
+    const resume = subscribe('resumed', reload)
+    const inventory = subscribe('inventory', (event) => {
+      if (event?.category !== 'pet') return
+      api.get('/api/pet/items')
+        .then((next) => { if (mounted.current) setItems(next.items) })
+        .catch(() => { if (mounted.current) setStatus({ kind: 'warn', text: 'Falta atualizar o inventário.' }) })
+    })
+    return () => {
+      mounted.current = false
+      unsubscribe()
+      resume()
+      inventory()
+      clearTimeout(sceneTimer.current)
+      arrastoRef.current?.cancel()
+    }
+  }, [])
+
+  const stagePet = useMemo(() => (
+    scene && scene.petId === pet?.id ? { ...pet, action: scene.action, actionKey: scene.actionKey, prop: scene.code } : pet
+  ), [pet, scene])
+
+  useEffect(() => {
+    const deadlines = [pet?.can_cuddle_at, ...Object.values(pet?.care || {}).map((o) => o.ready_at),
+      ...Object.values(pet?.toy_ready || {})]
+    const remaining = deadlines.map((d) => Date.parse(d) - now).filter((ms) => ms > 0)
+    if (!remaining.length) return
+    const nearest = Math.min(...remaining)
+    const unit = nearest <= 60000 ? 1000 : 60000
+    const timer = setTimeout(() => setNow(Date.now()), nearest % unit || unit)
+    return () => clearTimeout(timer)
+  }, [pet, now])
+
+  // O decaimento pode liberar uma escovação (ou o descanso devolver energia)
+  // mesmo que ninguém toque na tela. Reconfere só enquanto há bloqueio de estado.
+  const blockedByState = pet?.chosen && Object.values(pet.care || {}).some((o) => o.blocked)
+  useEffect(() => {
+    if (!blockedByState) return
+    let disposed = false
+    async function refresh() {
+      if (document.hidden || pending.current) return
+      const previous = currentPet.current
+      const state = await api.get('/api/pet').catch(() => null)
+      if (state && !disposed && currentPet.current === previous) receivePet(state.pet)
+    }
+    const timer = setInterval(refresh, 60000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      disposed = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [blockedByState, receivePet])
 
   // ------------------------------------------------------------- arrastar
   //
@@ -122,7 +230,7 @@ export default function Pet() {
   }, [])
 
   function comecarArrasto(e, item, path, label) {
-    if (busy || item.quantity <= 0) return
+    if (pending.current || arrastoRef.current || e.button !== 0 || !e.isPrimary || item.quantity <= 0) return
     arrastoRef.current = {
       item, path, label,
       x0: e.clientX, y0: e.clientY,
@@ -131,7 +239,7 @@ export default function Pet() {
     }
     const mover = (ev) => {
       const a = arrastoRef.current
-      if (!a) return
+      if (!a || ev.pointerId !== e.pointerId) return
       const dist = Math.hypot(ev.clientX - a.x0, ev.clientY - a.y0)
       if (!a.virou && dist < 8) return
       a.virou = true
@@ -142,50 +250,70 @@ export default function Pet() {
       ev.preventDefault?.()
       setArrasto({ code: a.item.code, name: a.item.name, x: a.x, y: a.y, sobre: a.sobre })
     }
-    const soltar = (ev) => {
+    const cancel = () => {
       window.removeEventListener('pointermove', mover)
       window.removeEventListener('pointerup', soltar)
       window.removeEventListener('pointercancel', soltar)
-      const a = arrastoRef.current
+      window.removeEventListener('blur', cancel)
       arrastoRef.current = null
-      setArrasto(null)
-      if (!a) return
-      // Toque simples (não virou arrasto) continua fazendo o que sempre fez.
-      if (!a.virou) { act(a.path, { code: a.item.code }, a.label); return }
-      if (sobreOPalco(ev.clientX, ev.clientY)) act(a.path, { code: a.item.code }, a.label)
-      // Soltar fora do bichinho não faz nada, de propósito: é como desistir no
-      // meio. Aplicar mesmo assim gastaria um item do inventário sem a pessoa
-      // ter escolhido isso.
+      if (mounted.current) setArrasto(null)
     }
+    const soltar = (ev) => {
+      if (ev.pointerId !== e.pointerId) return
+      const a = arrastoRef.current
+      cancel()
+      if (ev.type !== 'pointerup' || currentPet.current?.id !== pet.id) return
+      if (!a.virou || sobreOPalco(ev.clientX, ev.clientY)) act(a.path, { code: a.item.code }, a.label)
+    }
+    arrastoRef.current.cancel = cancel
+    window.addEventListener('blur', cancel)
     window.addEventListener('pointermove', mover, { passive: false })
     window.addEventListener('pointerup', soltar)
     window.addEventListener('pointercancel', soltar)
   }
 
   async function act(path, body, label) {
+    if (pending.current) return
+    pending.current = true
     setBusy(path + (body?.code || '')); setStatus(null)
-    if (body?.code) {
-      setEmUso(body.code)
-      clearTimeout(act.timer)
-      act.timer = setTimeout(() => setEmUso(null), 2600)
-    }
+    const target = pet?.id
+    const query = pet?.chosen ? `?pet_id=${target}` : ''
     try {
-      const result = await api.post(`/api/pet/${path}`, body)
-      setPet(result.pet)
+      const result = await api.post(`/api/pet/${path}${query}`, body)
+      if (!mounted.current || currentPet.current?.id !== target) return
+      receivePet(result.pet)
+      if (result.pet.interaction) return
+      if (body?.code) showScene({ petId: target, code: body.code })
       setStatus({ kind: 'ok', text: label })
-      const [inv, estado] = await Promise.all([api.get('/api/pet/items'), api.get('/api/pet')])
-      setItems(inv.items)
-      setPets(estado.pets || [])
+      if (body?.code || path === 'choose') {
+        try {
+          const inv = await api.get('/api/pet/items')
+          if (mounted.current && currentPet.current?.id === target) setItems(inv.items)
+        } catch {
+          if (mounted.current) setStatus({ kind: 'warn', text: `${label} Falta atualizar o inventário.` })
+        }
+      }
     }
     catch (e) {
       // Recusa por ESTADO do bichinho (sem fome, já limpo, cansado) não é erro
       // do app: é o jogo funcionando. Vermelho ali fazia parecer defeito — foi
       // a mesma lição do botão "Interagir" na casa.
       const doBicho = e.status === 400 || e.status === 409
-      setStatus({ kind: doBicho ? 'warn' : 'error', text: e.message })
-      setEmUso(null)  // deu errado: nao mostra cena de uso que nao aconteceu
+      if (mounted.current) setStatus({ kind: doBicho ? 'warn' : 'error', text: e.message })
+      if (doBicho) {
+        // Pode ter sido o outro aparelho, inclusive durante uma queda do WebSocket.
+        const previous = currentPet.current
+        const state = await api.get('/api/pet').catch(() => null)
+        if (state && mounted.current && currentPet.current === previous) {
+          receivePet(state.pet)
+          setPets(state.pets || [])
+          setStatus({ kind: 'warn', text: e.message })
+        }
+      }
+    } finally {
+      pending.current = false
+      if (mounted.current) setBusy('')
     }
-    setBusy('')
   }
   /**
    * Fazer carinho com o DEDO, passando a mao nele no palco.
@@ -203,10 +331,12 @@ export default function Pet() {
 
   /** Dispensa um bichinho. O servidor recusa se for o último. */
   async function soltarBichinho(alvo) {
+    if (pending.current) return
+    pending.current = true
     setBusy('soltar'); setStatus(null)
     try {
       const r = await api.post(`/api/pet/${alvo.id}/soltar`)
-      setPet(r.pet)
+      receivePet(r.pet)
       const estado = await api.get('/api/pet')
       setPets(estado.pets || [])
       setStatus({ kind: 'ok', text: `${alvo.name} foi dispensado.` })
@@ -214,54 +344,64 @@ export default function Pet() {
       setStatus({ kind: 'warn', text: e.message })
     }
     setSoltando(null)
+    pending.current = false
     setBusy('')
   }
 
   const afagoRef = useRef(0)
   async function aoAfagar(acao) {
-    if (acao !== 'carinho') return
+    if (acao !== 'carinho' || pending.current) return
     const agora = Date.now()
     if (agora - afagoRef.current < 3500) return
     afagoRef.current = agora
-    try {
-      const result = await api.post('/api/pet/cuddle')
-      setPet(result.pet)
-      setStatus({ kind: 'ok', text: `${pet.name} adorou o carinho.` })
-    } catch (e) {
-      setStatus({ kind: 'warn', text: `${pet.name} gostou, mas a alegria dele já está no talo — volte mais tarde.` })
-    }
+    const descanso = espera(pet.can_cuddle_at, agora)
+    if (descanso) setStatus({ kind: 'warn', text: `Carinho recebido. Próximo bônus em ${descanso}.` })
+    else await act('cuddle', undefined, `${pet.name} adorou o carinho.`)
   }
 
   async function trocarPara(alvo) {
+    if (pending.current) return
+    pending.current = true
+    setBusy('select')
     setStatus(null)
     try {
       const r = await api.post(`/api/pet/${alvo.id}/select`)
-      setPet(r.pet)
+      receivePet(r.pet)
       window.casalSound?.('nav')
       const estado = await api.get('/api/pet')
       setPets(estado.pets || [])
       setItems((await api.get('/api/pet/items')).items)
     } catch (e) { setStatus({ kind: 'error', text: e.message }) }
+    finally { pending.current = false; setBusy('') }
   }
 
   const shown = useMemo(() => items.filter((i) => i.subcategory === tab), [items, tab])
   if (!pet) return status?.kind === 'error'
-    ? <div className="card center"><Icon name="paw" size={42} /><p>{status.text}</p><button className="btn btn-primary" onClick={load}>Tentar de novo</button></div>
+    ? <div className="card center"><Icon name="paw" size={42} /><p>{status.text}</p><button className="btn btn-primary" onClick={reload}>Tentar de novo</button></div>
     : <div className="full-center"><div className="spinner" /></div>
   if (!pet.chosen) return <><SpeciesChooser species={species} onChoose={(code, name) => act('choose', { species: code, name }, 'Agora vocês têm alguém esperando em casa.')} busy={busy} />{status && <p className={`notice ${status.kind}`}>{status.text}</p>}</>
 
-  const cuddleReady = readyAt(pet.can_cuddle_at)
+  function requestCare(action) {
+    const care = CARE.find((c) => c.action === action)
+    const option = pet.care?.[action]
+    const motivo = option?.blocked || espera(action === 'carinho' ? pet.can_cuddle_at : option?.ready_at, Date.now())
+    if (motivo) {
+      setStatus({ kind: 'warn', text: option?.blocked || `Aguarde ${motivo} para repetir.` })
+      return
+    }
+    act(care.path, undefined, `${pet.name} ganhou um carinho.`)
+  }
   return <>
     <div className="pet-tela">
     <div className="row between"><div><h1 className="screen-title pet-name">{pet.name}</h1><p className="muted small pet-sub">{pet.species_name} · nível {pet.level} · {pet.stage}</p></div><span className={`pill ${pet.sick ? 'rose' : 'sage'}`}>{MOOD[pet.mood] || pet.mood}</span></div>
-    {status && <p className={`notice ${status.kind}`}>{status.text}</p>}
+    {status && <p role="status" className={`notice ${status.kind}`}>{status.text}</p>}
     {/* A casa pode ter mais de um bichinho. A fila mostra todos e troca quem
         está na tela — de graça, e sem apagar nada de ninguém. */}
     {pets.length > 1 && (
       <>
         <div className="pet-fila">
           {pets.map((x) => (
-            <PetChip key={x.id} dados={x} ativo={x.id === pet.id} onTrocar={trocarPara} />
+            <PetChip key={x.id} dados={x} ativo={x.id === pet.id} onTrocar={trocarPara} busy={busy} />
           ))}
         </div>
         {/* SOLTAR: faltava um jeito de desfazer uma adoção.
@@ -290,7 +430,7 @@ export default function Pet() {
           </button>
           <button
             className="btn btn-primary btn-block"
-            disabled={busy === 'soltar'}
+            disabled={!!busy}
             onClick={() => soltarBichinho(soltando)}
           >
             Dispensar
@@ -312,7 +452,7 @@ export default function Pet() {
         style={{ '--pet-ceu': corDoCeuAgora() }}
         className={`pet-stage card ${pet.sick ? 'sick' : ''} ${arrasto ? (arrasto.sobre ? 'alvo-aceso' : 'alvo') : ''}`}
       >
-        <PetCanvas pet={{ ...pet, prop: emUso }} onPoke={aoAfagar} arrastando={!!arrasto} preencher />
+        <PetCanvas key={pet.id} pet={stagePet} onPoke={aoAfagar} onCall={() => requestCare('chamar')} arrastando={!!arrasto} preencher />
         {/* As barras viraram um HUD de canto.
             Elas ocupavam quatro cartões num grid embaixo do cenário — metade da
             tela pra dizer quatro números. Aqui são quatro tracinhos no canto,
@@ -364,33 +504,45 @@ export default function Pet() {
           const limpo = item.effect.hygiene && !item.effect.hunger && pet.stats?.hygiene >= 100
           const motivo = item.quantity <= 0
             ? 'acabou'
-            : tab === 'brinquedo' && !item.ready
+            : tab === 'brinquedo' && espera(pet.toy_ready?.[item.code], now)
               ? 'descansando'
-              : cheio
-                ? 'sem fome'
-                : limpo
-                  ? 'já limpo'
-                  : ''
+              : tab === 'brinquedo' && -item.effect.energy > pet.stats.energy
+                ? 'sem energia'
+                : cheio
+                  ? 'sem fome'
+                  : limpo
+                    ? 'já limpo'
+                    : ''
           const can = !motivo
           const path = tab === 'comida' && item.effect.hygiene ? 'bathe' : tab === 'comida' ? 'feed' : tab === 'brinquedo' ? 'play' : 'accessory'
-          const label = tab === 'acessorio' ? `${item.name} vestido.` : `${pet.name} recebeu ${item.name}.`
+          const vestido = pet.accessories?.[item.effect.slot] === item.code
+          const label = tab === 'acessorio' ? `${item.name} ${vestido ? 'retirado' : 'vestido'}.` : `${pet.name} recebeu ${item.name}.`
           return <button
             key={item.code}
             className={`pet-item ${arrasto?.code === item.code ? 'na-mao' : ''} ${motivo ? 'sem-uso' : ''}`}
             disabled={busy || !can}
             title={motivo ? `${item.name} — ${motivo}` : item.name}
             onPointerDown={(e) => { if (can) comecarArrasto(e, item, path, label) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (can) act(path, { code: item.code }, label) } }}
+            onClick={(e) => { if (can && e.detail === 0) act(path, { code: item.code }, label) }}
           >
             <span className="pet-item-art"><ItemPreview item={{ ...item, category: 'pet' }} scale={1.15} /></span>
             <strong>{item.name}</strong>
             <small>{motivo || `×${item.quantity}`}</small>
           </button>
         })}</div>
-        <button className="btn btn-ghost pet-cuddle" disabled={busy || !cuddleReady} onClick={() => act('cuddle', undefined, `${pet.name} ganhou um carinho.`)}>
-          <Icon name="heart" size={16} /><span>{cuddleReady ? 'Carinho' : 'Descansando'}</span>
-        </button>
       </div>
+    </div>
+    <div className="pet-cuidados-compartilhados" role="group" aria-label="Cuidados do bichinho">
+      {CARE.map(({ action, label, icon }) => {
+        const option = pet.care?.[action]
+        const prazo = action === 'carinho' ? pet.can_cuddle_at : option?.ready_at
+        const motivo = option?.blocked || espera(prazo, now)
+        return <button key={action} className="btn btn-ghost" disabled={!!busy || !!motivo}
+          onClick={() => requestCare(action)}>
+          <Icon name={icon} size={17} />
+          <span>{label}{motivo && <small>{motivo}</small>}</span>
+        </button>
+      })}
     </div>
     </div>
     {!shown.some((i) => i.quantity) && <Link to="/loja" className="btn btn-accent btn-block"><Icon name="bag" size={17} /> Ir comprar na loja</Link>}
@@ -403,6 +555,6 @@ export default function Pet() {
         <ItemPreview item={{ code: arrasto.code, category: 'pet', subcategory: tab }} scale={1.6} />
       </span>
     )}
-    {pet.mess_count > 0 && <div className="card mess-list"><p className="card-title">A casa não se limpa sozinha</p>{pet.mess.map((m) => <div className="row between" key={m.id}><span><Icon name="drop" size={16} /> Sujeira na {m.room_code}</span><button className="btn btn-sm btn-sage" onClick={() => act(`mess/${m.id}/clean`, undefined, 'Uma sujeira a menos.')}>Limpar</button></div>)}</div>}
+    {pet.mess_count > 0 && <div className="card mess-list"><p className="card-title">A casa não se limpa sozinha</p>{pet.mess.map((m) => <div className="row between" key={m.id}><span><Icon name="drop" size={16} /> Sujeira na {m.room_code}</span><button className="btn btn-sm btn-sage" disabled={!!busy} onClick={() => act(`mess/${m.id}/clean`, undefined, 'Uma sujeira a menos.')}>Limpar</button></div>)}</div>}
   </>
 }

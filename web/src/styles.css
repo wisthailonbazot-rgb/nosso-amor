@@ -747,6 +747,11 @@ label.field > span {
 }
 .lot-holder:active { cursor: grabbing; }
 .lot-holder.editando { cursor: crosshair; }
+.lot-surface { position:relative; margin:auto; flex:none; }
+.lot-label { position:absolute; transform:translate(-50%,-100%); pointer-events:none; font:700 10px/1.3 'Nunito',sans-serif; padding:1px 5px; color:#4b3837; border:1px solid #a9917a; border-radius:5px; background:#fff7e8ec; }
+.lot-label.active { color:#5c3243; border-color:#93566d; background:#ffe2e8ef; }
+.house-editor { min-inline-size:0; }
+.house-editor legend { padding:0 5px; font:700 15px 'Baloo 2',sans-serif; }
 .lot-canvas { display: block; image-rendering: pixelated; max-width: none; margin: 0 auto; }
 .lot-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px; background:var(--paper); }
 .lot-toolbar button { border:1px solid var(--ink); border-radius:8px; background:var(--cream); padding:8px; min-width:36px; font:700 12px 'Baloo 2',sans-serif; }

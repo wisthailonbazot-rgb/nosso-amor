@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { Painter } from './pixel'
 import { drawPet } from './PetCanvas'
+import useRelogioJogoPet from '../screens/useRelogioJogoPet'
 
 /**
  * Corrida do bichinho.
@@ -90,10 +91,12 @@ function sortear(pontos) {
   return r < 0.87 ? 'galho' : 'abelha'
 }
 
-export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
+export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = false, ativo = true, enviando = false }) {
   const quadroRef = useRef(null)
   const canvasRef = useRef(null)
   const jogoRef = useRef(null)
+  const relogio = useRelogioJogoPet(ativo)
+  const pausado = relogio.fase === 'pausado'
   const [placar, setPlacar] = useState({ pontos: 0, vidas: 3, rodando: false })
   const [fim, setFim] = useState(null)
   const [dim, setDim] = useState({ w: LARGURA_ARTE, h: 150, chao: 150 - CHAO_DO_FUNDO })
@@ -134,6 +137,7 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
   }, [telaCheia])
 
   function comecar() {
+    aoComecar?.()
     jogoRef.current = {
       y: 0,              // altura acima do chão
       vy: 0,
@@ -143,19 +147,21 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
       proxima: dim.w + 200,
       pontos: 0,
       vidas: 3,
-      inicio: performance.now(),
+      partidaId: `c${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       rodando: true,
       piscando: 0,
       abaixado: 0,   // quadros restantes agachado
     }
     setFim(null)
+    relogio.iniciar()
+    quadroRef.current.focus({ preventScroll: true })
     setPlacar({ pontos: 0, vidas: 3, rodando: true })
     window.casalSound?.('game')
   }
 
   function pular() {
     const j = jogoRef.current
-    if (!j || !j.rodando || j.noAr) return
+    if (!relogio.jogando() || !j.rodando || j.noAr) return
     j.abaixado = 0
     j.vy = IMPULSO
     j.noAr = true
@@ -165,7 +171,7 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
   /** Abaixar dura pouco e sozinho: segurar abaixado o jogo inteiro seria trapaça. */
   function abaixar() {
     const j = jogoRef.current
-    if (!j || !j.rodando) return
+    if (!relogio.jogando() || !j.rodando) return
     if (j.noAr) {
       // no ar, abaixar puxa ele pro chão — é como se jogasse o peso pra baixo,
       // e serve pra corrigir um pulo dado cedo demais
@@ -191,17 +197,21 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
   // qualquer ponto da pista. Ele dispara no meio do arrasto (não na soltura),
   // senão o pulo sairia tarde demais pra servir de reflexo.
   const gesto = useRef(null)
+  useLayoutEffect(() => {
+    if (relogio.fase !== 'jogando') gesto.current = null
+  }, [relogio.fase])
 
   function inicioGesto(e) {
+    if (!relogio.jogando() || gesto.current || e.button !== 0) return
     e.preventDefault()
-    if (!jogoRef.current?.rodando) return
-    gesto.current = { x: e.clientX, y: e.clientY, usado: false, t: performance.now() }
+    e.currentTarget.focus({ preventScroll: true })
+    gesto.current = { id: e.pointerId, y: e.clientY, usado: false, t: performance.now() }
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* segue sem captura */ }
   }
 
   function moverGesto(e) {
     const g = gesto.current
-    if (!g || g.usado) return
+    if (!g || g.id !== e.pointerId || g.usado) return
     const dy = e.clientY - g.y
     if (Math.abs(dy) < GESTO_MIN) return
     g.usado = true
@@ -211,18 +221,30 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
 
   function fimGesto(e) {
     const g = gesto.current
+    if (!g || g.id !== e.pointerId) return
     gesto.current = null
-    if (!g) return
     try { e.currentTarget.releasePointerCapture?.(e.pointerId) } catch { /* já solto */ }
     // Toque seco, sem arrastar, continua valendo como pular. Tirar isso
     // quebraria quem já pegou o jeito de tocar — e pular é o gesto mais usado.
     if (!g.usado && performance.now() - g.t < 350) pular()
   }
 
+  function cancelarGesto(e) {
+    if (gesto.current?.id === e.pointerId) gesto.current = null
+  }
+
+  function tecla(e) {
+    if (!relogio.jogando() || !['ArrowUp', 'ArrowDown', ' '].includes(e.key)) return
+    e.preventDefault()
+    if (e.repeat) return
+    if (e.key === 'ArrowDown') abaixar()
+    else pular()
+  }
+
   // ---------------------------------------------------------------- desenho
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !ativo) return
     const p = new Painter(canvas)
     p.resize(dim.w, dim.h)
 
@@ -234,36 +256,25 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
     const pintorPet = new Painter(rascunho)
     pintorPet.resize(PET_L, PET_A)
 
-    let vivo = true
     let quadro = 0
 
-    const laco = (t) => {
-      if (!vivo) return
+    const laco = () => {
+      if (!relogio.jogando()) return
       const j = jogoRef.current
-      desenhar(p, pintorPet, rascunho, pet, j, t, dim)
-      if (j && j.rodando) avancar(j, t)
+      desenhar(p, pintorPet, rascunho, pet, j, relogio.tempo(), dim)
+      if (j.rodando) avancar(j)
       quadro = requestAnimationFrame(laco)
     }
     // um quadro na hora: aba em segundo plano não recebe `requestAnimationFrame`
-    desenhar(p, pintorPet, rascunho, pet, jogoRef.current, performance.now(), dim)
-    quadro = requestAnimationFrame(laco)
-
-    // Teclado, pra quem joga no computador. No celular ninguém usa, mas aqui é
-    // o que me deixa testar o jogo sem depender do dedo de alguém.
-    const tecla = (e) => {
-      if (e.key === 'ArrowUp' || e.key === ' ') { e.preventDefault(); pular() }
-      if (e.key === 'ArrowDown') { e.preventDefault(); abaixar() }
-    }
-    window.addEventListener('keydown', tecla)
+    desenhar(p, pintorPet, rascunho, pet, jogoRef.current, relogio.tempo(), dim)
+    if (relogio.jogando()) quadro = requestAnimationFrame(laco)
     return () => {
-      vivo = false
       cancelAnimationFrame(quadro)
-      window.removeEventListener('keydown', tecla)
     }
-  }, [pet, dim.w, dim.h, dim.chao])
+  }, [pet, dim.w, dim.h, dim.chao, ativo, relogio.fase])
 
   /** A física e as colisões. Fica fora do React de propósito (ver o cabeçalho). */
-  function avancar(j, t) {
+  function avancar(j) {
     j.vy += GRAVIDADE
     j.y = Math.min(0, j.y + j.vy)
     if (j.y >= 0) {
@@ -308,35 +319,41 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
         j.pontos = Math.min(TETO_PONTOS, j.pontos + regra.pontos)
         setPlacar({ pontos: j.pontos, vidas: j.vidas, rodando: true })
         window.casalSound?.('success')
-        if (j.pontos >= TETO_PONTOS) terminar(j, t)
+        if (j.pontos >= TETO_PONTOS) return terminar(j)
       } else if (!escapou && j.piscando <= 0) {
         c.pego = true
         j.vidas -= 1
         j.piscando = 40
         setPlacar({ pontos: j.pontos, vidas: j.vidas, rodando: true })
-        if (j.vidas <= 0) terminar(j, t)
+        if (j.vidas <= 0) return terminar(j)
       }
     }
   }
 
-  function terminar(j, t) {
+  function terminar(j) {
     j.rodando = false
-    const dur = Math.round(t - j.inicio)
+    const dur = relogio.encerrar()
     setPlacar({ pontos: j.pontos, vidas: Math.max(0, j.vidas), rodando: false })
     setFim({ pontos: j.pontos })
     // o piso de 5s é exigência do servidor: partida mais curta que isso não é partida
-    aoTerminar?.(j.pontos, Math.max(5000, Math.min(180000, dur)))
+    aoTerminar?.(j.pontos, Math.max(5000, Math.min(180000, dur)), j.partidaId)
   }
 
   return (
     <>
       <div
         ref={quadroRef}
+        role="region"
+        aria-label="Pista de corrida"
+        aria-describedby="controles-corrida"
+        tabIndex={placar.rodando && !pausado ? 0 : -1}
+        onKeyDown={tecla}
         className={`runner-frame ${telaCheia ? 'cheia' : ''}`}
         onPointerDown={inicioGesto}
         onPointerMove={moverGesto}
         onPointerUp={fimGesto}
-        onPointerCancel={fimGesto}
+        onPointerCancel={cancelarGesto}
+        onLostPointerCapture={cancelarGesto}
       >
         <canvas ref={canvasRef} className="runner-canvas" />
         {/* O placar mora DENTRO da pista. Ele é posicionado de forma absoluta, e
@@ -344,11 +361,12 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
             aparecia por cima do título da tela, não sobre o jogo. */}
         <div className="game-hud">
           <strong>{placar.pontos} petiscos</strong>
-          <span>
+          <span role="img" aria-label={`${placar.vidas} de 3 vidas`}>
             {'●'.repeat(Math.max(0, placar.vidas))}
             {'○'.repeat(Math.max(0, 3 - placar.vidas))}
           </span>
         </div>
+        {pausado && <div className="runner-overlay" role="status"><strong>Corrida pausada</strong></div>}
         {!placar.rodando && (
           <div className="runner-overlay">
             {fim ? (
@@ -357,26 +375,33 @@ export default function PetRunner({ pet, aoTerminar, telaCheia = false }) {
                 <span>
                   {fim.pontos >= TETO_PONTOS
                     ? 'Correu tudo que dava!'
-                    : 'Arraste pra cima pra pular, pra baixo pra abaixar.'}
+                    : 'As três vidas acabaram.'}
                 </span>
               </>
             ) : (
-              <span>
-                Arraste <strong>pra cima</strong> pra pular e{' '}
-                <strong>pra baixo</strong> pra abaixar
-              </span>
+              <strong>Pegue os petiscos</strong>
             )}
           </div>
         )}
       </div>
 
+      <p id="controles-corrida" className="muted tiny center">
+        Toque ou arraste para cima para pular. Arraste para baixo para abaixar.
+        No teclado, use ↑ ou Espaço para pular e ↓ para abaixar.
+      </p>
       {placar.rodando ? (
-        <p className="muted tiny center" style={{ margin: '6px 0 0' }}>
-          Arraste na pista: ↑ pula · ↓ abaixa
-        </p>
+        <button className="btn btn-primary btn-block" disabled={enviando}
+          onClick={() => {
+            if (pausado) {
+              relogio.continuar()
+              quadroRef.current.focus({ preventScroll: true })
+            } else relogio.pausar()
+          }}>
+          {pausado ? 'Continuar corrida' : 'Pausar corrida'}
+        </button>
       ) : (
-        <button className="btn btn-primary btn-block" onClick={comecar}>
-          {fim ? 'Correr de novo' : 'Começar a corrida'}
+        <button className="btn btn-primary btn-block" disabled={enviando} onClick={comecar}>
+          {enviando ? 'Guardando...' : fim ? 'Correr de novo' : 'Começar a corrida'}
         </button>
       )}
     </>

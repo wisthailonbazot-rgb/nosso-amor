@@ -1,17 +1,98 @@
-// Sons procedurais: nenhum MP3 pesado e nenhuma reprodução automática.
-//
-// A voz dos BICHINHOS mora em `petVoz.js`: ela é síntese de verdade (fonte
-// harmônica + ruído + formantes), e não cabia aqui no meio dos bipes de
-// interface. Aqui ficou o que é interface mesmo.
-// O AudioContext só nasce no primeiro toque, exatamente como Safari/iOS exige.
-import { GRAVACOES, carregarPassos, carregarVoz, tocarGravacao, tocarPasso } from './petAudio'
-import { vocalizar } from './petVoz'
-import { EFEITOS, estaMudo, tocarEfeito, usarContexto } from './jogoAudio'
+// Um AudioContext para o jogo, criado durante um gesto do usuário.
+import { GRAVACOES, carregarPassos, carregarVoz, temGravacao, tocarGravacao, tocarPasso } from './petAudio.js'
+import { vocalizar } from './petVoz.js'
+import { EFEITOS, aoMudarMudo, estaMudo, tocarEfeito, usarContexto } from './jogoAudio.js'
 
 let ctx
-const AC=()=>window.AudioContext||window.webkitAudioContext
-/** O AudioContext do app. Um so, e nasce no primeiro toque (Safari/iOS). */
-export function audioCtx(){return ctx}
+let instalado = false
+let saidaPets
+let voz
+let passosRecentes = []
+let gestoComVoz = false
+const ESPERA_GRAVACAO_MS = 120
+const VALIDADE_GESTO_MS = 500
+
+export function audioCtx() { return ctx }
+
+// Desligar este nó também cala contatos de patas já agendados. Religando o
+// som, os novos pedidos ganham uma saída limpa, sem a cauda do som anterior.
+function silenciarPets() {
+  encerrarVoz(voz)
+  saidaPets?.disconnect()
+  saidaPets = null
+  passosRecentes = []
+}
+
+function canalPets() {
+  if (!saidaPets) {
+    saidaPets = ctx.createGain()
+    saidaPets.connect(ctx.destination)
+  }
+  return saidaPets
+}
+
+function encerrarVoz(pedido, suavizar = false) {
+  if (!pedido) return
+  clearTimeout(pedido.timer)
+  if (suavizar && pedido.canal) {
+    // O onended da própria fonte desconecta o nó depois da troca de animal.
+    pedido.canal.gain.setValueAtTime(1, ctx.currentTime)
+    pedido.canal.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.012)
+  } else {
+    pedido.canal?.disconnect()
+  }
+  if (voz === pedido) voz = null
+}
+
+function tentarVoz(pedido, usarReserva) {
+  if (pedido !== voz || pedido.canal) return
+  if (document.hidden || estaMudo() || performance.now() - pedido.inicio > VALIDADE_GESTO_MS) {
+    encerrarVoz(pedido)
+    return
+  }
+  if (ctx.state !== 'running') return
+  if (!usarReserva && !temGravacao(pedido.especie)) return
+  const destino = ctx.createGain()
+  const opcoes = { humor: pedido.humor, volume: pedido.volume, destino, aoTerminar: () => encerrarVoz(pedido) }
+  if (!tocarGravacao(ctx, pedido.especie, opcoes)) {
+    if (!usarReserva) return
+    vocalizar(ctx, pedido.especie, { ...opcoes, volume: pedido.volume * 0.55 })
+  }
+  pedido.canal = destino
+  destino.connect(canalPets())
+  clearTimeout(pedido.timer)
+}
+
+function pedirVoz(detail, volume) {
+  const [especie, humor = 'normal'] = String(detail).split(':')
+  if (!Array.isArray(GRAVACOES[especie])) return
+  gestoComVoz = true
+  const inicio = performance.now()
+  if (voz?.especie === especie) {
+    if (voz.canal || inicio - voz.inicio <= VALIDADE_GESTO_MS) return
+  }
+  encerrarVoz(voz, true)
+  const pedido = { especie, humor, volume, inicio }
+  voz = pedido
+  tentarVoz(pedido, false)
+  const carga = carregarVoz(ctx, especie)
+  if (!pedido.canal) {
+    pedido.timer = setTimeout(() => tentarVoz(pedido, true), ESPERA_GRAVACAO_MS)
+    carga.then(() => tentarVoz(pedido, true))
+  }
+}
+
+function pedirPasso(especie, volume) {
+  // Moradores podem chegar à borda no mesmo quadro. No máximo duas passadas
+  // distintas por ataque, sem empilhar seis impactos no mesmo alto-falante.
+  const agora = ctx.currentTime
+  passosRecentes = passosRecentes.filter(passo => agora - passo.quando < 0.09)
+  if (passosRecentes.length >= 2 || passosRecentes.some(passo => passo.especie === especie)) return
+  passosRecentes.push({ especie, quando: agora })
+  tocarPasso(ctx, especie, { volume, destino: canalPets(), reserva: true })
+  carregarPassos(ctx)
+}
+
 function tone(freq,duration=.09,type='sine',gain=.035,delay=0){
   if(!ctx)return
   const o=ctx.createOscillator(),g=ctx.createGain(),now=ctx.currentTime+delay
@@ -19,9 +100,19 @@ function tone(freq,duration=.09,type='sine',gain=.035,delay=0){
   g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(gain,now+.012);g.gain.exponentialRampToValueAtTime(.0001,now+duration)
   o.connect(g).connect(ctx.destination);o.start(now);o.stop(now+duration+.02)
 }
-export function playSound(kind,detail=''){
-  if(!ctx||ctx.state!=='running')return
-  if(estaMudo())return
+// 'pet' recebe espécie[:humor], 'pet-step' recebe espécie e 'step' é do avatar.
+// Nos três casos o volume opcional (0..1) é relativo à mixagem da espécie.
+export function playSound(kind, detail = '', { volume = 1 } = {}) {
+  if (!ctx || estaMudo()) return
+  if (kind === 'pet' || kind === 'pet-step' || kind === 'step') {
+    if (document.hidden) return
+    const nivel = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1
+    if (!nivel) return
+    if (kind === 'pet') pedirVoz(detail, nivel)
+    else if (ctx.state === 'running') pedirPasso(kind === 'step' ? 'humano' : detail, nivel)
+    return
+  }
+  if (ctx.state !== 'running') return
   // Som de jogo e GRAVADO e mora em `jogoAudio.js`. Quando o arquivo ainda nao
   // baixou, `tocarEfeito` devolve false e o bipe abaixo assume na mesma hora —
   // ninguem espera a rede pra ouvir o proprio tiro.
@@ -46,57 +137,53 @@ export function playSound(kind,detail=''){
     if(kind==='cozinha-fim'){tone(523,.14,'triangle',.04);tone(659,.14,'triangle',.04,.13);tone(784,.14,'triangle',.04,.26);tone(1047,.34,'triangle',.04,.39);return}
     return
   }
-  // `detail` pode vir como "gato" ou como "gato:feliz" — a tela diz a especie e,
-  // quando sabe, o humor. Dois bipes viravam o mesmo som pra todo mundo; agora
-  // cada bicho tem a voz dele, e o humor muda o jeito de falar.
-  if(kind==='pet'){
-    const [especie,humor]=String(detail||'').split(':')
-    // GRAVAÇÃO PRIMEIRO, SÍNTESE COMO RESERVA.
-    //
-    // `tocarGravacao` só toca se o arquivo daquela espécie já estiver
-    // decodificado — e devolve `false` quando não estiver, o que faz a síntese
-    // assumir na mesma hora. Nenhum bicho fica mudo esperando download.
-    if(tocarGravacao(ctx,especie,{humor:humor||'normal'}))return
-    vocalizar(ctx,especie,{humor:humor||'normal'})
-    // Pede o arquivo pro PRÓXIMO toque. O primeiro carinho sai sintetizado; do
-    // segundo em diante, gravado. É melhor do que segurar o som esperando rede.
-    carregarVoz(ctx,especie)
-    return
-  }
-  if(kind==='pet-step'){
-    if(tocarPasso(ctx,String(detail||'')))return
-    // Primeiro passeio antes do arquivo terminar de carregar: um impacto curto
-    // e baixo confirma o passo sem segurar a animação esperando a rede.
-    const especie=String(detail||'')
-    const grave=especie==='dragao'?95:especie==='capivara'?130:especie==='passaro'?420:220
-    tone(grave,.035,'triangle',.008)
-    carregarPassos(ctx)
-    return
-  }
   if(kind==='coin'){tone(740,.08,'square',.025);tone(990,.12,'square',.02,.07);return}
   if(kind==='success'){tone(440,.1,'triangle');tone(660,.1,'triangle',.035,.08);tone(880,.16,'triangle',.03,.16);return}
   if(kind==='game'){tone(240,.06,'square',.025);tone(360,.08,'square',.018,.04);return}
   tone(kind==='nav'?330:460,.055,'triangle',.018)
 }
-export function installSounds(){
-  const unlock=()=>{
-    if(!ctx&&AC())ctx=new (AC())()
-    ctx?.resume()
-    // Entrega o contexto pro som de jogo. Ele NAO importa daqui de volta — a
-    // seta aponta pra um lado so, e o porque esta escrito la.
-    usarContexto(ctx)
-    // Assim que o navegador libera o áudio (primeiro toque), as gravações já
-    // vão sendo buscadas — assim nem o primeiro carinho sai sintetizado.
-    if(ctx){
-      for(const especie of Object.keys(GRAVACOES))carregarVoz(ctx,especie)
+export function installSounds() {
+  if (instalado) return
+  instalado = true
+  let preparado = false
+  const unlock = (evento) => {
+    if (evento.type === 'pointerdown' || evento.type === 'keydown') gestoComVoz = false
+    if (!ctx) {
+      const Audio = window.AudioContext || window.webkitAudioContext
+      if (!Audio) return
+      ctx = new Audio()
+      usarContexto(ctx)
+      ctx.addEventListener('statechange', () => {
+        if (ctx.state === 'running' && voz) {
+          tentarVoz(voz, performance.now() - voz.inicio >= ESPERA_GRAVACAO_MS)
+        } else if (ctx.state !== 'running' && (voz?.canal || saidaPets)) {
+          silenciarPets()
+        }
+      })
+    }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {})
+    if (!preparado && !estaMudo()) {
+      preparado = true
+      for (const especie of Object.keys(GRAVACOES)) carregarVoz(ctx, especie)
       carregarPassos(ctx)
     }
   }
-  window.addEventListener('pointerdown',unlock,{passive:true})
-  document.addEventListener('click',(e)=>{
-    const el=e.target.closest('button,a');if(!el)return
-    const text=(el.textContent||'').toLowerCase()
-    playSound(text.includes('comprar')||text.includes('coração')?'coin':el.tagName==='A'?'nav':'tap')
+  // Captura precede o onPointerDown do React. No toque móvel o navegador
+  // também pode conceder ativação só ao soltar. O teclado tem seu próprio gesto.
+  for (const tipo of ['pointerdown', 'pointerup', 'keydown', 'click']) {
+    window.addEventListener(tipo, unlock, { capture: true, passive: true })
+  }
+  aoMudarMudo(mudo => { if (mudo) silenciarPets() })
+  window.addEventListener('storage', () => { if (estaMudo()) silenciarPets() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) silenciarPets() })
+  document.addEventListener('click', (e) => {
+    const respondeu = gestoComVoz
+    gestoComVoz = false
+    const el = e.target.closest('button,a')
+    // O botão de carinho já respondeu pelo pet no mesmo gesto.
+    if (!el || respondeu) return
+    const text = (el.textContent || '').toLowerCase()
+    playSound(text.includes('comprar') || text.includes('coração') ? 'coin' : el.tagName === 'A' ? 'nav' : 'tap')
   })
-  window.casalSound=playSound
+  window.casalSound = playSound
 }

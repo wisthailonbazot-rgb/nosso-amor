@@ -1746,3 +1746,15 @@ projeto inteiro e corrigir os erros encontrados.
       os dois domínios servem o bundle `index-GHRDRhyy.js` e o cache v11.
 
 Detalhes: HANDOFF 9.40.
+
+### 30/11/2026 — Planta original, construção modular e interação com os animais
+
+- [x] Recuperar a disposição dos cinco cômodos e das portas mantendo os móveis e acabamentos salvos por cômodo.
+- [x] Impedir que duas edições simultâneas sobrescrevam um layout ou coloquem o mesmo exemplar em dois lugares.
+- [x] Ampliar a construção com cinco peças, encaixe em sequência, ajustes de uma célula, desfazer e busca na loja.
+- [x] Integrar transições de animação nos seis animais, escovação e chamado compartilhados, passos variados e interação no lote.
+- [x] Corrigir a pausa e a contagem de tempo na Corrida e na Bolinha. Verificar a cidade animada, áudio e vídeo entregues ao segundo perfil, reabertura sem rede e as 16 telas.
+- [x] Gerar e verificar o APK Android 1.1 que atualiza o pacote anterior.
+- [ ] Validar o microfone, o áudio e os dados móveis no iPhone e no Android físicos do casal.
+
+Detalhes na seção 9.41 do HANDOFF.

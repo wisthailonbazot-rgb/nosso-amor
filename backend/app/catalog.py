@@ -112,11 +112,11 @@ def _house(code, name, sub, price, w, h, shape, description=""):
 # outro sem trocar de tela.
 #
 #                 FUNDO / QUINTAL
-#        x=6        x=16       x=26
+#        x=8        x=18       x=28
 #  y=10  +----------+----------+
-#        |  sala    | cozinha  |
+#        | cozinha  | varanda  |
 #  y=18  +----------+----------+
-#        | quarto   | varanda  |
+#        |  sala    | quarto   |
 #  y=26  +----------+----------+
 #
 # `quintal` fica FORA (outdoor): sem teto nem parede, chao de grama, muro e a
@@ -124,15 +124,15 @@ def _house(code, name, sub, price, w, h, shape, description=""):
 # fora e desenhado em volta dela.
 ROOMS = [
     {"code": "sala", "name": "Sala", "width": 10, "height": 8, "unlock_price": 0,
-     "x": 6, "y": 10},
+     "x": 8, "y": 18},
     {"code": "cozinha", "name": "Cozinha", "width": 10, "height": 8, "unlock_price": 900,
-     "x": 16, "y": 10},
+     "x": 8, "y": 10},
     {"code": "quarto", "name": "Quarto", "width": 10, "height": 8, "unlock_price": 600,
-     "x": 6, "y": 18},
+     "x": 18, "y": 18},
     {"code": "varanda", "name": "Varanda", "width": 10, "height": 8, "unlock_price": 1400,
-     "x": 16, "y": 18},
+     "x": 18, "y": 10},
     {"code": "quintal", "name": "Quintal", "width": 14, "height": 10, "unlock_price": 0,
-     "x": 9, "y": 0, "outdoor": True},
+     "x": 8, "y": 0, "outdoor": True},
 ]
 
 # Portas: por onde se passa de um comodo pro outro. Cada porta e um par de
@@ -140,19 +140,19 @@ ROOMS = [
 # desenhada inteira MENOS esta celula — assim porta e buraco de verdade na
 # parede, e nao um adesivo desenhado por cima dela.
 DOORS = [
-    {"a": "sala", "b": "cozinha", "x": 16, "y": 13, "axis": "v"},
-    {"a": "sala", "b": "quarto", "x": 10, "y": 18, "axis": "h"},
-    {"a": "cozinha", "b": "varanda", "x": 20, "y": 18, "axis": "h"},
-    {"a": "quarto", "b": "varanda", "x": 16, "y": 21, "axis": "v"},
+    {"a": "sala", "b": "cozinha", "x": 12, "y": 18, "axis": "h"},
+    {"a": "sala", "b": "quarto", "x": 18, "y": 21, "axis": "v"},
+    {"a": "cozinha", "b": "varanda", "x": 18, "y": 13, "axis": "v"},
+    {"a": "quarto", "b": "varanda", "x": 22, "y": 18, "axis": "h"},
     # A porta dos bichinhos para o quintal. O quintal aparece logo depois da
     # planta interna (y=16) no mapa continuo; a varanda e o comodo que faz a
     # transicao entre dentro e fora, como numa casa de verdade.
-    {"a": "varanda", "b": "quintal", "x": 26, "y": 22, "axis": "v"},
+    {"a": "varanda", "b": "quintal", "x": 21, "y": 10, "axis": "h"},
     # Entradas externas também ficam livres para circulação e dão acesso ao
     # jardim mesmo antes de todos os cômodos internos serem desbloqueados.
-    {"a": "sala", "b": "quintal", "x": 10, "y": 10, "axis": "h"},
-    {"a": "cozinha", "b": "quintal", "x": 20, "y": 10, "axis": "h"},
-    {"a": "quarto", "b": "quintal", "x": 6, "y": 22, "axis": "v"},
+    {"a": "sala", "b": "quintal", "x": 8, "y": 22, "axis": "v"},
+    {"a": "cozinha", "b": "quintal", "x": 12, "y": 10, "axis": "h"},
+    {"a": "quarto", "b": "quintal", "x": 28, "y": 22, "axis": "v"},
 ]
 
 
@@ -288,6 +288,8 @@ SHOP_ITEMS = [
     _house("banco", "Banco com encosto", "moveis", 210, 2, 1, "bench"),
     _house("banqueta", "Banqueta", "moveis", 95, 1, 1, "stool"),
     _house("estante_estreita", "Estante estreita", "moveis", 230, 1, 1, "bookcase_narrow"),
+    _house("divisoria_ripada", "Divisória ripada", "moveis", 160, 2, 1, "slat_divider",
+           "Ripas de madeira deixam a luz passar. Alinhe os módulos para dividir o ambiente."),
     # --- casa: decoracao
     _house("quadro", "Quadro", "decoracao", 130, 1, 1, "frame"),
     _house("quadro_casal", "Quadro do casal", "decoracao", 350, 2, 1, "frame_couple"),
@@ -331,6 +333,14 @@ SHOP_ITEMS = [
     _house("canteiro_flores", "Canteiro de flores", "quintal", 170, 2, 1, "flowerbed"),
     _house("casa_passarinho", "Casinha de passarinho", "quintal", 210, 1, 1, "birdhouse"),
     _house("piscina", "Piscina", "quintal", 650, 3, 2, "pool", "Água animada para o quintal"),
+    _house("cerca_reta", "Cerca de madeira", "quintal", 90, 2, 1, "rail_fence",
+           "Duas travessas de madeira para contornar o jardim."),
+    _house("canto_cerca", "Canto de cerca", "quintal", 55, 1, 1, "fence_corner",
+           "Gire o canto para unir dois trechos de cerca em ângulo reto."),
+    _house("arco_jardim", "Arco de pedra", "quintal", 240, 2, 1, "garden_arch",
+           "Arco ornamental de arenito para marcar a borda do canteiro. Ocupa duas células."),
+    _house("floreira_lavanda", "Floreira de lavanda", "quintal", 145, 2, 1, "lavender_planter",
+           "Uma jardineira de terracota com lavandas para alinhar ao longo da cerca."),
 ]
 
 

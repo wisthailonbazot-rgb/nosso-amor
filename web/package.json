@@ -7,13 +7,15 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test \"test-*.mjs\"",
     "build:apk": "vite build --mode apk",
     "android:sync": "npm run build:apk && cap sync android",
     "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug"
   },
   "dependencies": {
-    "@capacitor/android": "^8.5.0",
+    "@capacitor/android": "8.5.1",
     "@capacitor/core": "^8.5.0",
+    "@tweenjs/tween.js": "25.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.4",
@@ -22,6 +24,7 @@
   "devDependencies": {
     "@capacitor/cli": "^8.5.0",
     "@vitejs/plugin-react": "^5.0.4",
+    "playwright": "1.65.1",
     "vite": "^7.1.9"
   }
 }

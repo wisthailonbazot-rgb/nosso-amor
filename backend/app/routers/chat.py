@@ -306,11 +306,14 @@ def test_audio(
 @router.post("/read")
 def mark_read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """Marca como lida toda mensagem do outro. Só o destinatário marca."""
+    user_id = user.id
+    # A autenticação abriu uma leitura. Comece a escrita em um snapshot novo.
+    db.rollback()
     now = utcnow()
     count = (
         db.query(Message)
-        .filter(Message.sender_id != user.id, Message.read_at.is_(None))
-        .update({Message.read_at: now})
+        .filter(Message.sender_id != user_id, Message.read_at.is_(None))
+        .update({Message.read_at: now}, synchronize_session=False)
     )
     db.commit()
     if count:

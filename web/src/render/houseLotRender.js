@@ -16,27 +16,41 @@ export function makeLotFloor(plan, metrics, fullWalls=false) {
   }
   // Paisagem do lote: lago, canteiros, caminho da casa e faixa da rua.
   for(let y=5;y<9;y++)for(let x=1;x<5;x++)p.fillPoly(tileDiamond(x,y,metrics.origin,.01),(x+y)%2?'#67abc0':'#75bdd0')
+  // Reflexos e vitórias-régias ficam no mesmo plano da água.
+  for (const [cx,cy] of [[1.6,5.7],[2.4,6.1],[3.6,7.3],[4.2,5.4]]) {
+    const [x,y]=project(cx,cy,.025,metrics.origin)
+    p.rect(x-10,y,21,2,'#b1e6dc')
+    p.rect(x-5,y+4,12,2,'#91ced2')
+  }
+  for (const [cx,cy] of [[1.6,7.5],[2.1,7.8],[3.8,5.7]]) {
+    const pad=tileDiamond(cx,cy,metrics.origin,.03)
+    const center=project(cx+.5,cy+.5,.03,metrics.origin)
+    p.fillPoly(pad.map(([x,y])=>[(x+center[0])/2,(y+center[1])/2]),'#5c9865')
+    p.solid(center[0]-2,center[1]-3,5,4,'#ffe0d9','#cc8492')
+  }
+  // Faixas pintadas sobre a via e travessia diante do caminho de entrada.
+  const stripe=(x,y,w,d,color)=>p.fillPoly(
+    [[x,y],[x+w,y],[x+w,y+d],[x,y+d]].map(([c,r])=>project(c,r,.015,metrics.origin)),color)
+  for (let x=1;x<plan.cols-1;x+=3) {
+    if(x<6 || x>9) stripe(x,plan.rows-2,1.45,.10,'#d9bf85')
+  }
+  for(let y=plan.rows-3.8;y<plan.rows-.2;y+=.58) stripe(6.8,y,1.65,.24,'#e4dcc8')
   for(let x=4;x<9;x++)p.fillPoly(tileDiamond(x,22,metrics.origin,.01),'#cfbea2')
   for(let y=22;y<28;y++)p.fillPoly(tileDiamond(7,y,metrics.origin,.01),'#cfbea2')
   for(let x=2;x<8;x++)for(let y=14;y<16;y++)p.fillPoly(tileDiamond(x,y,metrics.origin,.01),(x+y)%2?'#6f9255':'#789d5c')
-  for (const room of plan.rooms.filter((r)=>!r.outdoor)) {
+  for (const room of plan.rooms) {
     const [x,y] = project(room.x, room.y, 0, metrics.origin)
     drawFloor(p, room.w, room.h, {x,y}, room.floor || (room.outdoor ? 'grama' : 'padrao'))
   }
   for (const d of plan.doors.filter((d) => d.exterior)) {
-    const [bx,by]=d.before
-    if(plan.byCode.get(plan.cells.get(`${bx}:${by}`))?.outdoor)p.fillPoly(tileDiamond(bx,by,metrics.origin,.02), '#d3c2a6')
+    for (const [x,y] of [d.before,d.after]) {
+      if(plan.byCode.get(plan.cells.get(`${x}:${y}`))?.outdoor)
+        p.fillPoly(tileDiamond(x,y,metrics.origin,.02), '#d3c2a6')
+    }
   }
   // Paredes são fundo estático. Rodapés ficam sob os móveis; assim nunca
   // atravessam sofá, cama ou item sendo arrastado.
   for(const edge of [...plan.edges].sort((a,b)=>(a.x+a.y)-(b.x+b.y)))drawLotEdge(p,edge,metrics.origin,fullWalls)
-  // Nome no próprio piso elimina ambiguidade entre aba e cômodo.
-  p.ctx.textAlign='center';p.ctx.textBaseline='middle';p.ctx.font='700 20px "Baloo 2", sans-serif'
-  for(const room of plan.rooms.filter(r=>!r.outdoor)) {
-    const [x,y]=project(room.x+room.w/2,room.y+room.h/2,.03,metrics.origin)
-    p.ctx.fillStyle='rgba(255,255,255,.76)';p.ctx.fillText(room.name,x+1,y+1)
-    p.ctx.fillStyle='rgba(54,40,49,.62)';p.ctx.fillText(room.name,x,y)
-  }
   // Arbustos e flores fora da área decorável dão contorno sem disputar espaço.
   for(const [x,y,c] of [[2,14,'#628e50'],[4,16,'#6e9d59'],[31,5,'#628e50'],[33,7,'#729f58'],[3,24,'#648f50'],[31,24,'#6b9852']]) {
     block(p,metrics.origin,c,x+.15,y+.15,.7,.7,.45)
@@ -53,7 +67,14 @@ export function drawLotEdge(p, edge, origin, fullWalls=false) {
   const h = fullWalls ? 2.4 : edge.height
   // No recorte, parede voltada para a câmera some por inteiro. Um rodapé baixo
   // ainda cortava armário, cama e estante na casa cheia do usuário.
-  if(!fullWalls && h<=0)return
+  if (!fullWalls && h <= 0) {
+    if (edge.internal && !door) {
+      // A soleira fica rente ao piso, com uma abertura na passagem.
+      block(p,origin,'#c3a17c',x-(vertical?.055:0),y-(vertical?0:.055),
+        vertical?.11:1,vertical?1:.11,.025)
+    }
+    return
+  }
   if (!door) {
     block(p,origin,base, x-(vertical?.07:0),y-(vertical?0:.07),vertical?.14:1,vertical?1:.14,h)
     return

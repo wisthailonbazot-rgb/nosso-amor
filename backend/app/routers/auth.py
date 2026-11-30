@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..clock import utcnow
 from ..config import PUSH_ENABLED, VAPID_PUBLIC_KEY
 from .. import economy, settings_store
 from ..db import get_db
@@ -57,16 +56,12 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)) -> 
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Login ou senha errados")
 
     login_throttle.reset(keys)
-    user.last_seen_at = utcnow()
-    economy.wallet_of(db, user.id)  # garante carteira no primeiro login
-    db.commit()
+    # O boot já criou a carteira. A presença é atualizada pelo WebSocket.
     return {"token": create_token(user), "user": user_out(user, online=True)}
 
 
 @router.get("/me")
 def me(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    user.last_seen_at = utcnow()
-    db.commit()
     partner = partner_of(db, user)
     return {
         "user": user_out(user, online=True),

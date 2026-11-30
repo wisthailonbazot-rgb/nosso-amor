@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 
 import { api } from '../api'
 import { useStore } from '../store'
@@ -37,6 +37,7 @@ export default function Shop() {
     const requested = new URLSearchParams(location.search).get('tab')
     return ['avatar', 'house', 'pet'].includes(requested) ? requested : 'avatar'
   })
+  const [query, setQuery] = useState('')
   const [status, setStatus] = useState(null)
   const [busyCode, setBusyCode] = useState(null)
 
@@ -77,6 +78,7 @@ export default function Shop() {
   }
 
   if (!data) {
+    if (status?.kind === 'error') return <div className="card" role="alert"><p>{status.text}</p><button className="btn" onClick={() => { setStatus(null); load().catch(e => setStatus({kind:'error',text:e.message})) }}>Tentar de novo</button></div>
     return (
       <div className="full-center">
         <div className="spinner" />
@@ -85,6 +87,13 @@ export default function Shop() {
   }
 
   const current = data.categories.find((c) => c.code === tab) || data.categories[0]
+
+  const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const term = normalize(query.trim())
+  const groups = current?.groups.map(group => ({
+    ...group,
+    items:group.items.filter(item => normalize([item.name, item.description, GROUP_LABEL[group.code]].join(' ')).includes(term)),
+  })).filter(group => group.items.length) || []
 
   return (
     <>
@@ -106,14 +115,20 @@ export default function Shop() {
           <button
             key={cat.code}
             className={current?.code === cat.code ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
-            onClick={() => setTab(cat.code)}
+            onClick={() => { setTab(cat.code); setQuery('') }}
           >
             {cat.label}
           </button>
         ))}
       </div>
 
-      {current?.groups.map((group) => (
+      <div className="field">
+        <label htmlFor="shop-search">Buscar nesta seção</label>
+        <input type="search" id="shop-search" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+      {tab === 'house' && <Link className="btn btn-ghost" to="/casa">Decorar a casa</Link>}
+      {!groups.length && <p role="status">Nenhum item encontrado.</p>}
+      {groups.map((group) => (
         <div key={group.code}>
           <p className="group-title">{GROUP_LABEL[group.code] || group.code}</p>
           <div className="shop-grid">
