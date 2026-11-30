@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { encodeVoiceWav, extensionForMime, isIOSDevice } from './src/lib/audioRecorder.js'
+import { encodeVoiceWav, extensionForMime, isIOSDevice, startVoiceCapture } from './src/lib/audioRecorder.js'
 
 const sourceRate = 48000
 const seconds = 1
@@ -33,3 +33,29 @@ assert.equal(extensionForMime('audio/webm;codecs=opus'), 'webm')
 assert.equal(extensionForMime('audio/wav'), 'wav')
 
 console.log('áudio: WAV PCM mono 16 kHz válido e detecção de plataforma conferida')
+
+for (const failure of ['throw','error','timeout','interrupted']) {
+  const track = new EventTarget()
+  track.stop = () => { track.readyState='ended' }
+  globalThis.MediaRecorder = class {
+    static isTypeSupported(type) { return type.includes('mp4a') || type.includes('webm;') }
+    constructor(stream,{mimeType}) { this.mimeType=mimeType;this.state='inactive' }
+    start() {
+      this.state='recording'
+      if (this.mimeType.includes('webm')) return queueMicrotask(()=>this.onstart())
+      if (failure==='throw') throw Error('encoder')
+      if (failure==='error') queueMicrotask(()=>this.onerror({error:Error('encoder')}))
+      if (failure==='interrupted') queueMicrotask(()=>track.dispatchEvent(new Event('ended')))
+    }
+    stop() { this.state='inactive';this.onstop?.() }
+  }
+  const capture=startVoiceCapture({getTracks:()=>[track]},{nav:{}})
+  if(failure==='interrupted') await assert.rejects(capture,{name:'AbortError'})
+  else {
+    const recording=await capture
+    assert.equal(recording.ext,'webm')
+    await recording.cancel()
+  }
+  assert.equal(track.readyState,'ended')
+}
+delete globalThis.MediaRecorder

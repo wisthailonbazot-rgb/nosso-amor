@@ -4466,3 +4466,13 @@ Na caminhada entre a casa e o mercado, o morador aproxima as mãos à frente do 
 A bateria da versão passou em 125 testes web e 937 verificações do smoke. O backend passou em 43 testes SQLite e 47 em PostgreSQL 18.4. Os sete casos específicos de PostgreSQL foram executados na bancada do próprio banco. Uma cópia SQLite com a planta antiga manteve os cinco cômodos, os móveis com seus giros, os saldos e o histórico depois de duas reinicializações.
 
 As 16 telas abriram no Chromium a 390 px e no WebKit a 320 px, sem erros de JavaScript, falhas de requisição ou rolagem horizontal. A transição do cache v13 para o v14 preservou os cômodos e os giros. O ensaio também interrompeu o carregamento com HTTP 503 e recuperou a tela sem perder o filtro da loja.
+
+A versão 1.2.1 entrou no ar em 30/11/2026 às 14h27 de São Paulo. Commit `2c196c8`, deploy `wul8dmnrtz7gp4bnklubh1xj`, entrada `index-Dx_mUGZQ.js` e cache v14. Os dois domínios entregaram os 61 modelos, 61 miniaturas, 38 scripts e estilos e 67 arquivos de som idênticos aos locais. A tela de login abriu nos dois pelo Chromium e pelo WebKit.
+
+### 9.44 Compatibilidade de voz entre navegadores (30/11/2026)
+
+O Chrome gravava WebM/Opus mesmo quando podia produzir AAC-LC. O WebKit para Windows recebia todos os bytes desse WebM e ficava parado em zero durante a reprodução. O gravador da versão 1.2.2 tenta AAC-LC em MP4 primeiro nos aparelhos compatíveis, respeita o início real do encoder e tenta os outros formatos quando ele falha. O caminho de captura PCM/WAV do iPhone continua disponível.
+
+No ensaio com dois perfis e a entrada de áudio sintética, o encoder nativo do Chrome produziu 45.452 bytes de AAC-LC. O outro perfil recebeu o mesmo SHA-256 e o player do chat no WebKit chegou ao final em 3,062 s. O ajuste se aplica aos novos envios. As mensagens WebM históricas conservam seus arquivos originais e a limitação no WebKit testado. Não se realizou transcodificação do histórico.
+
+O APK usa o código Android 5 e atualiza as versões anteriores com a mesma assinatura. SHA-256 do instalador: `50d3a6fbeb9fed4c31a3e9b05c80976af08bd6a876786d4d94349966a3a7076c`. A transição de cache v14 → v15 preservou a planta e seus giros e recuperou o carregamento interrompido da tela.

@@ -16,7 +16,8 @@
 // corrige o quadro animado da cidade e a abertura inicial da tela do bichinho.
 // v13 contém o catálogo 3D, retratos e cenários usados sob demanda pelo jogo.
 // v14 recupera transferências interrompidas e preserva o código da aba anterior.
-const CACHE = 'casal-v14'
+// v15 entrega a preferência por AAC-LC nas novas mensagens de voz.
+const CACHE = 'casal-v15'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs, { verificarCorpo = false, controller = new AbortController() } = {}) {

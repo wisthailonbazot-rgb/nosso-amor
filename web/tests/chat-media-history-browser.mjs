@@ -36,7 +36,10 @@ function emulateSafariRecorder(encoded) {
       this.mimeType = options.mimeType
       this.state = 'inactive'
     }
-    start() { this.state = 'recording' }
+    start() {
+      this.state = 'recording'
+      queueMicrotask(() => this.onstart?.())
+    }
     stop() {
       this.state = 'inactive'
       const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))

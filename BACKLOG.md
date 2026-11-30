@@ -1776,6 +1776,8 @@ Detalhes na seção 9.41 do HANDOFF.
 - [x] Apoiar as patas do gato e do cachorro no deslocamento real do lote e do passeio e corrigir a freada do coelho ao devolver a bolinha.
 - [x] Cancelar a transferência de modelos ao sair da cena e conferir que os pedidos de outras abas continuem ativos no WebKit.
 - [ ] Refinar o apoio das patas na esquina da volta livre do mercado, preservando a passada do filhote em reta e a posição final do animal na porta.
+- [x] Enviar uma gravação nativa de um perfil no Chrome em AAC-LC e ouvi-la até o fim no player do outro perfil em WebKit.
+- [ ] Oferecer reprodução compatível para o histórico de WebM/Opus nos navegadores que recebem o arquivo e ficam parados em zero.
 - [ ] Confirmar a percepção do som no alto-falante do casal e o uso de microfone e dados móveis no iPhone físico.
 
-Detalhes nas seções 9.42 e 9.43 do HANDOFF.
+Detalhes nas seções 9.42 a 9.44 do HANDOFF.
