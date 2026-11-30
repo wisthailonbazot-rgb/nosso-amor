@@ -1767,7 +1767,15 @@ Detalhes na seção 9.41 do HANDOFF.
 - [x] Dar aos seis animais formas próprias, crescimento, marcha, repouso e reações. Refinar a pelagem, os focinhos, os olhos e as asas.
 - [x] Permitir projetos de decoração, pisos desenhados, divisórias, interruptores, rotinas com móveis, brincadeira de buscar e passeios compartilhados pelo bairro.
 - [x] Conferir que os dois perfis vejam compras repetidas e adoções, incluindo dois animais da mesma espécie.
-- [x] Atualizar e abrir o APK no Galaxy S24 do dono e medir a renderização da cidade durante o uso.
+- [x] Atualizar e abrir o APK no Galaxy S24 do dono. Medir a casa, a cidade e o jardim durante o uso e após voltar do segundo plano.
+- [x] Permitir maior resolução no rosto do animal e recuperar o jardim 3D sem abandonar a brincadeira depois de perder o contexto gráfico.
+- [x] Vincular a passada ao deslocamento no jardim e conferir a freada e o giro do gato e do cachorro.
+- [x] Corrigir a porta que atravessava a poltrona vista no Galaxy e a folha da divisória que podia atravessar um móvel de um layout válido.
+- [x] Evitar novos pedidos de móveis durante a saída da casa no WebKit e recuperar apenas a peça que chegar incompleta.
+- [x] Recuperar o login da aba quando o navegador recusa gravar o token e impedir que uma resposta atrasada apague a sessão seguinte.
+- [x] Apoiar as patas do gato e do cachorro no deslocamento real do lote e do passeio e corrigir a freada do coelho ao devolver a bolinha.
+- [x] Cancelar a transferência de modelos ao sair da cena e conferir que os pedidos de outras abas continuem ativos no WebKit.
+- [ ] Refinar o apoio das patas na esquina da volta livre do mercado, preservando a passada do filhote em reta e a posição final do animal na porta.
 - [ ] Confirmar a percepção do som no alto-falante do casal e o uso de microfone e dados móveis no iPhone físico.
 
-Detalhes na seção 9.42 do HANDOFF.
+Detalhes nas seções 9.42 e 9.43 do HANDOFF.

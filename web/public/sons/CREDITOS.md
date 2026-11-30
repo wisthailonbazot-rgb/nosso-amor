@@ -131,11 +131,7 @@ num alto-falante de celular — e este app é um PWA que a pessoa baixa pelo 4G.
 **CC0** é domínio público: não pede nada. O crédito acima é cortesia, e fica
 porque saber de onde veio cada arquivo tem valor mesmo quando não é obrigatório.
 
-**CC BY-SA 3.0/4.0** (miado e capivara) pede duas coisas: dar o crédito (é a tabela) e
-manter o arquivo sob a mesma licença se ele for repassado. Ela vale sobre o SOM,
-não sobre o app. Este app é privado, para duas pessoas, e não é distribuído — na
-prática só a primeira obrigação se aplica, e está cumprida. Se um dia ele virar
-produto, o caminho limpo é trocar por som CC0, como todo o resto já é.
+O miado de Dan Crosby e suas cópias acompanham o jogo sob [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). As tomadas de capivara de Sávio Freire Bruno e seus recortes em Ogg e MP3 acompanham o jogo sob [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). A tabela identifica as fontes e a seção de conversão registra as alterações feitas para o jogo.
 
 ## Outros recursos do jogo
 

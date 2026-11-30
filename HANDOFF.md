@@ -4430,3 +4430,39 @@ A atualização da tabela de animais respeita os IDs existentes e os já reserva
 O pacote de entrega é `releases/NossoApp-casal-1.2-android.apk`, código 3, com o mesmo certificado da versão 1.1. Os 295 arquivos embarcados coincidiram byte a byte com o build Android. O hash SHA-256 do arquivo de entrega é `75757d92d3180ad40ff832df57f1e8354df7c0e16b463e4099121a6a5495c005`.
 
 O APK 1.2 foi instalado por cima da versão 1.0 em um Galaxy S24 físico (SM-S921B). A Activity abriu e a interface ocupou 411 × 891 px CSS. Uma medição durante o uso do dono contou 241 quadros WebGL na cidade em oito segundos. Na revisão final, as amostras de oito segundos renderizaram 240 quadros no jardim de corpo inteiro, 240 na câmera de perto, 240 na casa e 241 na cidade. O percentil 95 do intervalo entre quadros foi de 34 ms na casa e 33 ms nas demais cenas. O APK instalado no aparelho tem o mesmo hash do arquivo de entrega. A reprodução entre iPhone e Android também foi conferida com uma gravação AAC de 4,01 s feita em simulador iOS e entregue pelo chat a um segundo perfil em Chrome. Permissão de microfone e rede da operadora no iPhone físico continuam pendentes.
+
+A versão 1.2 foi publicada no commit `7158794`, deploy `ou1t8so4d2t8yvqvldiho4hf`, em 30/11/2026. Os dois domínios entregaram a mesma entrada `index-8xrQycgN.js`, o CSS `index-CAUc1mqL.css` e o cache v13. O sofá GLB, sua miniatura, o cenário de serra, a textura de pelo e o miado MP3 tiveram os mesmos bytes do build nos dois endereços. A API confirmou saúde, exigiu autenticação nas quatro rotas novas verificadas e aceitou a origem do APK.
+
+A cidade permaneceu desenhada no visor do Galaxy em quatro capturas distintas, inclusive após ir para a tela inicial do Android e retornar. Uma bancada descartável enviou o AAC de simulador iOS para o outro perfil. A WebView do Galaxy reproduziu esses mesmos 17.586 bytes até o fim (4,055 s), e o áudio decodificado tinha sinal. O vídeo H.264/AAC de teste também terminou no telefone. Essa medição usou reprodução muda na bancada e não avaliou o alto-falante.
+
+### 9.43 Nitidez do jardim e abertura com rede irregular (30/11/2026)
+
+Em **Ver de perto**, o jardim pode usar a resolução física até 2,75×, respeitando o teto de 1,25 milhão de pixels. Atrasos repetidos entre quadros fazem a resolução recuar por etapas. Um atraso isolado preserva a nitidez. Voltar ao corpo inteiro recupera a resolução habitual.
+
+O login conserva a identidade em memória durante a aba quando o navegador recusa a gravação. No teste anterior, entrar devolvia 200 e a leitura seguinte de `/api/me` devolvia 401. Com a correção, Chrome e WebKit abriram o bichinho em 200 mesmo com o armazenamento negado. Uma resposta 401 atrasada já não apaga o login seguinte. A abertura sem rede só usa um perfil em cache que corresponda ao usuário da sessão.
+
+O prazo da API cobre a resposta completa, inclusive quando os cabeçalhos chegam e a transferência do corpo JSON para. O cancelamento de navegação e o prazo de rede continuam funcionando juntos. As quatro regressões são reproduzíveis em `web/test-api-mobile.mjs`.
+
+Na casa que apareceu no visor do Galaxy, a folha da porta entre a sala e o quintal atravessava a poltrona azul. Uma reconstrução da captura confirmou 370 triângulos do estofado em interseção. A folha agora abre para o jardim e as portas das divisórias recolhem junto ao batente. A bancada repetiu a medição em 0° e 90°, incluindo um layout de divisória aceito pela API, e encontrou zero interseções. A alteração é geométrica e conserva os registros dos móveis.
+
+No jardim, a passada considera o deslocamento e o giro realizados em cada quadro. A bancada colocou o mesmo vértice da sola em duas posições sucessivas para medir quanto escorregava enquanto tocava o chão. Em marcha reta, o deslizamento médio do gato adulto caiu de 0,421 para 0,025 unidade/s e o do cachorro de 0,347 para 0,023 unidade/s. Respiração e piscada continuam ativas mesmo quando a distância percorrida é zero.
+
+Quando o telefone perde o contexto WebGL no jardim, a vista leve sustenta a interação. **Tentar jardim em 3D** reabre a câmera na mesma tela. A bancada perdeu o contexto durante a bolinha, reabriu o jardim e conferiu o placar, o estado de pausa e a contagem de sons.
+
+No WebKit, a saída da casa durante o download de 44 peças podia abrir outro pedido de móvel enquanto o documento encerrava. A fila agora libera a próxima vaga no quadro seguinte e cancela esse agendamento ao desmontar. Foram verificadas transições de tela e de documento, além da recuperação de um GLB truncado sem substituir os outros 43 móveis.
+
+O carregador também avisa o service worker quando o usuário sai antes da chegada dos cabeçalhos. Em uma resposta de 256 KiB, o servidor de teste passou a enviar apenas 16 KiB no WebKit. Cancelar um pedido de uma cadeira conserva os pedidos independentes da mesma peça, inclusive em outra aba. A instalação do cache v14 mantém a versão anterior disponível até que a nova entrada e suas dependências estejam completas.
+
+No ensaio das 16 telas, sair da casa enquanto o sofá carregava disparou quatro erros adicionais no WebKit. Suas quatro imagens PNG já estavam dentro do GLB e o navegador tentava abrir URLs temporárias no documento que acabava de sair. O carregador passou a decodificar os bytes de cada imagem e consegue cancelar a etapa agendada. Confirmamos a transição da casa para a cidade em três repetições rápidas, além dos 12 cenários do carregador. Um PNG inválido ativa a substituição visual somente para o móvel correspondente.
+
+Na abertura simultânea da tela do pet durante um carinho, o SQLite podia devolver HTTP 500 ao aplicar o envelhecimento pendente. A leitura recupera a transação em caso de SQLITE_BUSY, aguarda a escrita e monta a resposta com o estado confirmado. O teste de duas pessoas verificou exatamente um carinho e um crédito na carteira. Os horários de envelhecimento do pet são gravados em UTC para que o fuso da sessão PostgreSQL não aplique envelhecimento em duplicidade.
+
+O gato e o cão usam o deslocamento efetivo para apoiar as patas também no lote e no passeio. No lote, o deslizamento médio da pata em reta passou de 0,658 para 0,002 célula/s no gato adulto e de 0,965 para 0,003 no cão. No passeio compartilhado, os valores caíram de 1,012 para 0,002 e de 1,036 para 0,009. A esquina da volta livre ao mercado ainda pode mostrar deslizamento quando a guia troca de lado. No jardim, o coelho também firma a pata na devolução da bolinha, conserva as três entregas e atribui a recompensa uma vez.
+
+O APK 1.2.1 usa o código Android 4 e a mesma assinatura da edição instalada no Galaxy. Seus 295 arquivos públicos coincidem com o build Android, incluindo os 61 modelos de móveis. SHA-256 do instalador: `28842f1bb0dc2c615f39fa66ade25e9e9a44d7c28a5766f719a5ba5d35d9075f`.
+
+Na caminhada entre a casa e o mercado, o morador aproxima as mãos à frente do peito para passar a guia de um pulso ao outro. Na volta, o salto da ponta caiu de 0,414 para 0,079 célula no quadro da transferência. O gesto mantém a trajetória dos dois e a posição de chegada à porta.
+
+A bateria da versão passou em 125 testes web e 937 verificações do smoke. O backend passou em 43 testes SQLite e 47 em PostgreSQL 18.4. Os sete casos específicos de PostgreSQL foram executados na bancada do próprio banco. Uma cópia SQLite com a planta antiga manteve os cinco cômodos, os móveis com seus giros, os saldos e o histórico depois de duas reinicializações.
+
+As 16 telas abriram no Chromium a 390 px e no WebKit a 320 px, sem erros de JavaScript, falhas de requisição ou rolagem horizontal. A transição do cache v13 para o v14 preservou os cômodos e os giros. O ensaio também interrompeu o carregamento com HTTP 503 e recuperou a tela sem perder o filtro da loja.

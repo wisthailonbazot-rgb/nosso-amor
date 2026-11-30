@@ -3,6 +3,7 @@ import { acaoDe } from '../render/PetCanvas'
 import { createPetModel } from './petModel3d'
 import { makeGarden } from './petStageGarden'
 import { makeStageCamera } from './petStageCamera'
+import { createGardenResolution } from './petStageResolution.js'
 import { makeStageProp } from './petStageProps'
 import { makeFetchView } from './petStageFetchView'
 import { bindBallAim } from './petStageBallAim'
@@ -121,8 +122,15 @@ export async function mountPetStage(canvas, read, fail, signal) {
     const throwFrom=new THREE.Vector3(), throwTo=new THREE.Vector3()
     let visible=true, destination=false,called=false,pendingPoint=null
     let speed=0,nextWander=3.2,gesture=null,reaction='',reactUntil=0,lastStroke=-Infinity
+    const resolution=createGardenResolution()
     let lastSize='', sizeDirty=false, idlePose='parado', turn=actor.rotation.y, markerUntil=0
     let fetchView=null,fetchGame=null
+    let wasFetching=false,turningToRest=false
+    const stepOrigin=new THREE.Vector3()
+    const stride={dx:0,dz:0,dyaw:0}
+    let initialYaw=0
+    const sole=new THREE.Vector3()
+    let hopRig,heel
     const back=new THREE.Vector3()
     const touchRay=new THREE.Ray(), inversePose=new THREE.Matrix4()
     const nearPet=bounds.clone().expandByScalar(0.14)
@@ -154,13 +162,14 @@ export async function mountPetStage(canvas, read, fail, signal) {
     function resize() {
       const w=canvas.clientWidth,h=canvas.clientHeight
       if(!w || !h) return
-      const dpr=Math.min(window.devicePixelRatio || 1,1.65,Math.sqrt(1250000/(w*h)))
+      const dpr=resolution.ratio(w,h,window.devicePixelRatio)
       const game=read().playGame
-      const key=[w,h,dpr,!!game].join('/')
-      if(key===lastSize) return
+      const key=[w,h,!!game].join('/')
+      const layoutChanged=key!==lastSize
+      if(!layoutChanged && dpr===renderer.getPixelRatio()) return
+      renderer.setDrawingBufferSize(w,h,dpr)
+      if(!layoutChanged) return
       lastSize=key
-      renderer.setPixelRatio(dpr)
-      renderer.setSize(w,h,false)
       lens.layout(w/h,!!game)
       cropBackdrop()
       game?.setWidth((lens.wide.z-1.32)*0.296*camera.aspect-0.17)
@@ -180,6 +189,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
     }
     function chooseTarget(p,call) {
       dest.copy(constrain(p,call))
+      turningToRest=false
       called=call
       destination=true
       if(call) {
@@ -203,6 +213,8 @@ export async function mountPetStage(canvas, read, fail, signal) {
       }
       if(code && code!=='chamar') {
         destination=false
+        turningToRest=false
+        speed=0
         turn=-0.58
         nextWander=elapsed+4.7
       }
@@ -240,27 +252,76 @@ export async function mountPetStage(canvas, read, fail, signal) {
       actor.position.z+=dz/gap*step
       return 'correr'
     }
+    function updatePose(pet,action,time,dt,reduced,groundedStep) {
+      let motion
+      if(groundedStep && dt>0 && !reduced) {
+        const x=actor.position.x-stepOrigin.x,z=actor.position.z-stepOrigin.z
+        const yaw=actor.rotation.y,delta=yaw-initialYaw
+        const cos=Math.cos(yaw),sin=Math.sin(yaw)
+        stride.dx=(cos*x-sin*z)/actor.scale.x
+        stride.dz=(sin*x+cos*z)/actor.scale.z
+        stride.dyaw=Math.atan2(Math.sin(delta),Math.cos(delta))
+        motion=stride
+      }
+      model.update(pet,action,time,dt,reduced,motion)
+    }
+    function hopTravel() {
+      const rig=model.root.children[0]
+      if(rig!==hopRig) {
+        hopRig=rig
+        heel=rig?.getObjectByName('pe.traseira.-1')
+      }
+      if(!heel?.userData.bind) return 1
+      // In the paired hop both heels land together. Use the last rendered
+      // sole height so the animal covers ground on the hop and rests on contact.
+      heel.localToWorld(sole.set(0,-heel.userData.bind.y,0))
+      return 2.65*THREE.MathUtils.smoothstep(sole.y,0.012,0.09)
+    }
     function advance(dt,reduced) {
       const {pet,playGame}=read()
+      stepOrigin.copy(actor.position)
+      initialYaw=actor.rotation.y
+      const fetching=!!(playGame && !pet.action && !pet.prop)
+      const continuous=wasFetching===fetching && fetchGame===playGame
+      wasFetching=fetching
       if(fetchGame!==playGame) {
         fetchGame=playGame
         resize()
-        if(!playGame && fetchView) {fetchView.dispose();fetchView=null}
-        destination=false;markerUntil=0;nextWander=elapsed+3.0
+        if(!playGame && fetchView) {
+          fetchView.dispose();fetchView=null
+          turn=actor.rotation.y
+        }
+        destination=false;turningToRest=false;speed=0;markerUntil=0;nextWander=elapsed+3.0
         actor.position.y=0
       }
       fetchView?.resetPose()
       sync(pet)
-      if(playGame && !pet.action && !pet.prop) {
+      if(fetching) {
         lookAt(null)
         if(!fetchView) fetchView=makeFetchView(scene,model,actor)
+        const previousPhase=playGame.phase
         playGame.step(dt,reduced)
         const body=playGame.body
         actor.position.set(body.x,body.y,body.z)
         actor.rotation.y=body.yaw
         contact.position.y=0.005-body.y/actor.scale.y
-        model.update(pet,body.action,playGame.time,playGame.paused?0:dt,reduced)
-        fetchView.paint(playGame,reduced)
+        let action=body.action
+        const flying=playGame.profile.mode==='fly' || playGame.profile.mode==='glide'
+        const traveling=playGame.phase==='chase' || playGame.phase==='return'
+        if(flying && action==='voar') {
+          // Estender os apoios antes do pouso; o voo do rig também recolhe as patas.
+          if(body.y<0.11) action='andar'
+          else if(playGame.profile.mode==='glide') action='planar'
+        }
+        const footwork=traveling && body.y<0.012 && (action==='andar' || action==='correr' || action==='cheirar')
+        const touchingDown=previousPhase==='chase' && playGame.phase==='touch' && body.y<0.012 && stepOrigin.y<0.012
+        if(footwork && action==='cheirar' && Math.hypot(body.x-stepOrigin.x,body.z-stepOrigin.z)>0.002) action='andar'
+        const rabbit=pet.species==='coelho'
+        // The rabbit's pushing hop finishes its displacement after posing the soles.
+        const rigStep=(footwork && action!=='cheirar' || touchingDown) && !(rabbit && playGame.phase==='return')
+        updatePose(pet,action,playGame.time,playGame.paused?0:dt,reduced,
+          rigStep && continuous && !playGame.paused)
+        fetchView.paint(playGame,reduced,rabbit,playGame.paused?0:dt)
         marker.visible=false
         return
       }
@@ -269,6 +330,8 @@ export async function mountPetStage(canvas, read, fail, signal) {
       const state=acaoDe(pet)
       const quiet=pet.sick || ['triste','faminto','imundo','sonolento'].includes(pet.mood)
       let action=state
+      const hops=pet.species==='coelho' || pet.species==='passaro'
+      let travelGain=1
       if(!pet.prop && (!pet.action || pet.action==='chamar')) {
         if(reaction && elapsed<reactUntil) {
           action=reaction
@@ -280,36 +343,49 @@ export async function mountPetStage(canvas, read, fail, signal) {
           if(destination) {
             const dx=dest.x-actor.position.x,dz=dest.z-actor.position.z
             const gap=Math.hypot(dx,dz)
-            if(gap<0.034) {
+            if(gap<0.004) {
               destination=false
               nextWander=elapsed+3.9+Math.random()*4
               idlePose=called?'feliz':Math.random()<0.5?'cheirar':'sentar'
               turn=called?0:-0.38
+              turningToRest=true
               called=false
               speed=0
             } else {
               turn=Math.atan2(dx,dz)
-              const pace=(called?1.72:0.67)*Math.min(1,0.3+gap*2)
+              const braking=Math.sqrt(2*2.7*gap)
+              const pace=Math.min(called?1.72:0.67,braking)
               speed=THREE.MathUtils.damp(speed,pace,6,dt)
-              const alignment=0.35+0.65*Math.max(0,Math.cos(turn-actor.rotation.y))
-              const step=Math.min(gap,speed*dt*alignment)
+              const alignment=Math.max(0,Math.cos(turn-actor.rotation.y))
+              if(hops) travelGain=hopTravel()
+              const step=Math.min(gap,Math.min(braking,speed)*dt*alignment*travelGain)
               actor.position.x+=dx/gap*step
               actor.position.z+=dz/gap*step
-              action=called?'correr':'andar'
+              action=hops?'saltitar':called && step>dt*0.88?'correr':'andar'
             }
           } else if(!pet.action && state==='parado') action=idlePose
         }
       }
       item?.animate(elapsed-itemStart,reduced,dimensions)
       if(itemCode==='pet_bolinha') action=chaseBall(elapsed-itemStart,dt,reduced)
-      const diff=turn-actor.rotation.y
-      actor.rotation.y+=Math.atan2(Math.sin(diff),Math.cos(diff))*(reduced?1:1-Math.exp(-dt*7))
+      const delta=turn-actor.rotation.y
+      const diff=Math.atan2(Math.sin(delta),Math.cos(delta))
+      const pivot=turningToRest && Math.abs(diff)>0.025
+      if(!pivot) turningToRest=false
+      if(pivot && !reduced) {
+        action=hops?'saltitar':'andar'
+        if(hops) travelGain=hopTravel()
+      }
+      const rotation=diff*(reduced?1:1-Math.exp(-dt*7))
+      actor.rotation.y+=!reduced && (destination || pivot)
+        ? Math.sign(diff)*Math.min(Math.abs(diff),Math.abs(clamp(rotation,-3.8*dt,3.8*dt))*travelGain) : rotation
       if(elapsed<reactUntil && elapsed<pointerUntil) lookAt(pointerTarget)
       else if(called && destination) lookAt(dest)
       else if(elapsed<markerUntil && (!pet.action || pet.action==='chamar')) lookAt(camera.position,0.75)
       else if(elapsed<pointerUntil && !pet.action && !pet.prop) lookAt(pointerTarget,0.6)
       else lookAt(null)
-      model.update(pet,action,elapsed,dt,reduced)
+      updatePose(pet,action,elapsed,dt,reduced,
+        continuous && (action==='andar' || action==='correr' || action==='saltitar'))
       if(itemCode==='escovar' && item) {
         const spine=model.root.getObjectByName('tronco')
         if(spine) {
@@ -331,13 +407,16 @@ export async function mountPetStage(canvas, read, fail, signal) {
       if(disposed || !visible || document.hidden) {previous=0;return}
       if(touchScreen.matches && previous && timestamp-previous<30) {refresh();return}
       try {
-        if(sizeDirty) {sizeDirty=false;resize()}
+        const {closeCamera,playGame}=read()
+        const close=!!closeCamera && !playGame
+        const frameMs=previous && !movement.matches ? timestamp-previous : 0
+        const detailChanged=resolution.update(close,frameMs,renderer.getPixelRatio())
+        if(sizeDirty || detailChanged) {sizeDirty=false;resize()}
         const dt=previous?Math.min(0.12,Math.max(0,(timestamp-previous)/1000)):1/60
         previous=timestamp
         elapsed+=dt
         advance(dt,movement.matches)
-        const {closeCamera,playGame,pet}=read()
-        const cameraMoving=lens.track(!!closeCamera && !playGame,movement.matches,dt,pet.species)
+        const cameraMoving=lens.track(close,movement.matches,dt,read().pet.species)
         renderer.render(scene,camera)
         const game=read().playGame
         if(cameraMoving || (!movement.matches && !game?.paused) || (game && !game.paused && game.phase!=='ready')
@@ -362,6 +441,8 @@ export async function mountPetStage(canvas, read, fail, signal) {
     },refresh))
     function react(action,duration,voice=true) {
       destination=false
+      turningToRest=false
+      speed=0
       nextWander=elapsed+duration+1.8
       turn=-0.22
       reaction=read().pet.sick?'triste':action

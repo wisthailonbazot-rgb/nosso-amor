@@ -40,6 +40,9 @@ function build(species,pet,options) {
  * on-screen pets, or 'close' to add groomed fur to the full geometry.
  * setAttention(point, weight=1) copies a target local to root (+Z forward,
  * Y up); call before update. Pass null to ease back to the current gesture.
+ * update's optional sixth argument {dx,dz,dyaw} is the actual planar motion
+ * since the last update, in final root-local units and signed yaw radians.
+ * Omit it on teleports. The rig applies its own growth scale.
  */
 export function createPetModel(pet={},options={}) {
   const root=new Group()
@@ -53,7 +56,7 @@ export function createPetModel(pet={},options={}) {
     attention.x=point.x;attention.y=point.y;attention.z=point.z
     attention.weight=Math.max(0,Math.min(1,weight))
   }
-  function update(next=pet,action,timeSeconds=0,deltaSeconds,reducedMotion=false) {
+  function update(next=pet,action,timeSeconds=0,deltaSeconds,reducedMotion=false,travel) {
     if (closed) return
     pet=next || {}
     const species=Object.hasOwn(anatomy,pet.species)?pet.species:'gato'
@@ -72,7 +75,7 @@ export function createPetModel(pet={},options={}) {
     }
     const growth=crescimentoDe(pet)
     model.root.scale.setScalar(.78+.22*growth)
-    model.animate(pet,action,timeSeconds,deltaSeconds,reducedMotion,growth,attention)
+    model.animate(pet,action,timeSeconds,deltaSeconds,reducedMotion,growth,attention,travel)
     // Room/stage measurements may cache a box for a previous pose. A folded
     // wing or lowered muzzle must still be pickable after it extends again.
     for (const mesh of model.meshes) mesh.boundingBox=null

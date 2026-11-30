@@ -90,6 +90,16 @@ test('foley em Casa, Pet e bairro com gestos reais', {timeout:240000}, async t=>
       assert.equal(await count('bola'),1)
       await page.waitForTimeout(500)
       assert.equal(await count('bola'),1)
+
+      const score=await page.locator('.pet-fetch-score').innerText()
+      const canvas=page.locator('.pet-garden-view[data-renderer="webgl"] canvas')
+      await canvas.evaluate(element => element.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
+      await page.locator('.pet-garden-view[data-renderer="fallback"]').waitFor()
+      await button('Tentar jardim em 3D').click()
+      await canvas.waitFor()
+      assert.equal(await page.locator('.pet-fetch-score').innerText(),score)
+      assert.equal(await button('Retomar').count(),1)
+      assert.equal(await count('bola'),1)
     })
     await t.test('chegada na praça, re-render e troca de pet',async()=>{
       await page.goto('/tests/city-world.html')

@@ -9,6 +9,7 @@ export default function PetStage3D(props) {
   const latest = useRef(props)
   const engine = useRef(null)
   const [mode,setMode] = useState('loading')
+  const [attempt,setAttempt] = useState(0)
   const [close,setClose] = useState(false)
   const canvasId=useId()
 
@@ -49,7 +50,12 @@ export default function PetStage3D(props) {
       engine.current?.dispose()
       engine.current = null
     }
-  },[])
+  },[attempt])
+
+  function retry() {
+    setMode('loading')
+    setAttempt(previous => previous + 1)
+  }
 
   const label = props.playGame
     ? `Brincadeira de buscar com ${props.pet.name}. Toque no chão, arraste para lançar ou use os botões Jogar perto e Jogar longe.`
@@ -57,6 +63,10 @@ export default function PetStage3D(props) {
   return <div className="pet-garden-view" data-renderer={mode}>
     <div className="pet-garden-toolbar">
       {props.children}
+      {mode==='fallback' &&
+        <button type="button" className="pet-garden-lens" onClick={retry}>
+          <Icon name="inspect" size={15} />Tentar jardim em 3D
+        </button>}
       {mode==='webgl' && !props.playGame &&
         <button type="button" className="pet-garden-lens" aria-controls={canvasId} onClick={()=>setClose(!close)}>
           <Icon name={close?'paw':'inspect'} size={15} />

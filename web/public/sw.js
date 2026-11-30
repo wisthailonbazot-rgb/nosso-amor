@@ -9,29 +9,124 @@
 // velha do cache achando que e a atual.
 
 // A versao do cache SOBE a cada vez que a casca muda de forma. O `activate`
-// apaga tudo o que nao tem o nome atual, e e isso que destrava um aparelho que
-// ficou preso no fundo rosa com um index.html velho. v7: entrou o kit Kenney.
+// descarta a casca velha e mantém uma geração de JS/CSS com hash para
+// páginas já abertas durante a troca. v7: entrou o kit Kenney.
 // v9 acrescentou prazo máximo de rede em dados móveis. v10 renova a casca para
 // entregar chat com vídeo, cidade viva e as novas gravações dos bichinhos. v11
 // corrige o quadro animado da cidade e a abertura inicial da tela do bichinho.
 // v13 contém o catálogo 3D, retratos e cenários usados sob demanda pelo jogo.
-const CACHE = 'casal-v13'
+// v14 recupera transferências interrompidas e preserva o código da aba anterior.
+const CACHE = 'casal-v14'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
-async function fetchWithTimeout(request, timeoutMs) {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+async function fetchWithTimeout(request, timeoutMs, { verificarCorpo = false, controller = new AbortController() } = {}) {
+  const abortar = () => controller.abort()
+  const origem = request.signal
+  if (origem.aborted) controller.abort()
+  else origem.addEventListener('abort', abortar, { once: true })
+  let timeout
+  function renovar() {
+    clearTimeout(timeout)
+    timeout = setTimeout(abortar, timeoutMs)
+  }
+  renovar()
   try {
-    return await fetch(request, { signal: controller.signal })
+    const resposta = await fetch(request, { signal: controller.signal })
+    if (verificarCorpo && resposta.ok && resposta.body) {
+      // Uma vez enviados bytes ao navegador, não há como trocar para a cópia
+      // offline. Leia até o fim antes de entregar HTML/código. A resposta
+      // original conserva URL final, headers e base dos imports relativos.
+      const leitor = resposta.clone().body.getReader()
+      try {
+        renovar()
+        for (;;) {
+          const { done, value } = await leitor.read()
+          if (done) break
+          if (value.byteLength) renovar()
+        }
+      } finally {
+        leitor.releaseLock()
+      }
+    }
+    return resposta
   } finally {
     clearTimeout(timeout)
+    // Nos downloads em streaming o sinal do cliente continua valendo após
+    // os cabeçalhos: sair da cena ainda cancela o modelo que ficou em voo.
+    if (verificarCorpo || controller.signal.aborted) origem.removeEventListener('abort', abortar)
   }
+}
+
+function cachedHere(request) {
+  return caches.match(request, { cacheName: CACHE }).catch(() => undefined)
+}
+
+function bundleDoBuild(request) {
+  const url = new URL(request.url)
+  return url.origin === self.location.origin && !url.search &&
+    /^\/assets\/[^/]+-[\w-]{8,}\.(?:m?js|css)$/.test(url.pathname)
+}
+
+async function cachedAsset(request) {
+  const atual = await cachedHere(request)
+  if (atual || !bundleDoBuild(request)) return atual
+  // Um documento servido antes de clients.claim() ainda pode pedir o hash
+  // antigo depois da ativação. O URL completo identifica o mesmo conteúdo.
+  const nomes = await caches.keys().catch(() => [])
+  for (const nome of nomes) {
+    if (nome === CACHE || !/^casal-v\d+$/.test(nome)) continue
+    const anterior = await caches.match(request, { cacheName: nome }).catch(() => undefined)
+    if (anterior) return anterior
+  }
+}
+
+const modelosEmCurso = new Map()
+const canceladosAntesDoFetch = new Set()
+function chaveModelo(cliente, url, token) {
+  if (!cliente || typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) return null
+  return JSON.stringify([cliente, url, token])
+}
+
+self.addEventListener('message', event => {
+  const msg = event.data
+  if (msg?.tipo !== 'cancelar-modelo' || event.source?.type !== 'window' ||
+      typeof msg.url !== 'string' || !msg.url.startsWith(self.location.origin + '/modelos/')) return
+  const chave = chaveModelo(event.source.id, msg.url, msg.token)
+  if (!chave) return
+  const transfer = modelosEmCurso.get(chave)
+  if (transfer) transfer.abort()
+  else if (!canceladosAntesDoFetch.has(chave)) {
+    // Mensagem e fetch usam filas diferentes. Um cancelamento antecipado
+    // pertence só a este pedido, inclusive após remontar na mesma URL.
+    canceladosAntesDoFetch.add(chave)
+    setTimeout(() => canceladosAntesDoFetch.delete(chave), 15000)
+  }
+})
+
+function modeloCancelavel(resposta, controller, fim) {
+  // A Cache API também lê a resposta. Cancelar só o leitor da cena deixaria
+  // essa segunda leitura consumindo dados móveis até o fim do arquivo.
+  const leitor = resposta.body.getReader()
+  return new Response(new ReadableStream({
+    async pull(saida) {
+      try {
+        const { value, done } = await leitor.read()
+        if (done) { fim(); saida.close() }
+        else saida.enqueue(value)
+      } catch (erro) { fim(); throw erro }
+    },
+    cancel() {
+      controller.abort()
+      fim()
+      return leitor.cancel().catch(() => {})
+    },
+  }), resposta)
 }
 
 async function cachedShell() {
   return (
-    (await caches.match('/index.html')) ||
-    (await caches.match('/')) ||
+    (await cachedHere('/index.html')) ||
+    (await cachedHere('/')) ||
     new Response(
       '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nosso app</title><body style="font:16px system-ui;background:#fff0f4;padding:32px;color:#49363d"><h1>Sem conexão</h1><p>Não consegui falar com o servidor. Confira os dados móveis e abra novamente.</p></body>',
       { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
@@ -42,24 +137,39 @@ async function cachedShell() {
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE)
-    await cache.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))
-    // O primeiro carregamento ainda não passa pelo worker. Guarde também as
-    // entradas do build antes de ativar a versão que vai atender sem rede.
-    const index = await cache.match('/index.html')
-    const html = await index.text()
+    const index = await fetchWithTimeout(new Request('/index.html', { cache: 'reload' }), 6500, { verificarCorpo: true })
+    if (!index.ok) throw new Error('Falha ao instalar a casca: HTTP ' + index.status)
+    // A mesma resposta fornece a lista de entradas e, depois, o HTML offline.
+    // Uma tentativa com bundle ausente não substitui a última casca completa.
+    const html = await index.clone().text()
     const assets = new Set(Array.from(html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css))["']/g), match => match[1]))
-    await cache.addAll(Array.from(assets, path => new Request(path, {cache:'reload'})))
+    const arquivos = [...SHELL.filter(path => path !== '/index.html'), ...assets]
+    await cache.addAll(arquivos.map(path => new Request(path, {cache:'reload'})))
+    await cache.put('/index.html', index)
     await self.skipWaiting()
   })())
 })
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => /^casal-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  )
+  event.waitUntil((async () => {
+    const antigas = (await caches.keys()).filter(k => /^casal-v\d+$/.test(k) && k !== CACHE).reverse()
+    let preservouBundles = false
+    for (const nome of antigas) {
+      if (!preservouBundles) {
+        const cache = await caches.open(nome)
+        const chaves = await cache.keys()
+        if (chaves.some(bundleDoBuild)) {
+          // Conserve só uma geração de código para abas em trânsito. Arte,
+          // HTML e dados da edição antiga saem sem copiar nem baixar arquivos.
+          await Promise.all(chaves.filter(r => !bundleDoBuild(r)).map(r => cache.delete(r)))
+          preservouBundles = true
+          continue
+        }
+      }
+      await caches.delete(nome)
+    }
+    await self.clients.claim()
+  })())
 })
 
 self.addEventListener('fetch', (event) => {
@@ -74,14 +184,34 @@ self.addEventListener('fetch', (event) => {
   // muda junto e o telefone baixa apenas as peças que voltar a ver.
   if (/^\/(modelos|cenarios|sons|fonts)\//.test(url.pathname) && !url.search) {
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE).catch(() => null)
-      const hit = cache && await cache.match(event.request)
-      if (hit) return hit
-      const response = await fetchWithTimeout(event.request, 15000)
-      if (cache && response.status === 200 && !response.headers.get('Content-Type')?.includes('text/html')) {
-        event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}))
+      let request = event.request
+      const modelo = url.pathname.startsWith('/modelos/')
+      const chave = modelo && chaveModelo(event.clientId, request.url, request.headers.get('X-Casal-Modelo'))
+      const controller = new AbortController()
+      const fim = () => { if (chave) modelosEmCurso.delete(chave) }
+      if (chave) {
+        if (canceladosAntesDoFetch.delete(chave)) return Response.error()
+        modelosEmCurso.set(chave, controller)
+        controller.signal.addEventListener('abort', fim, { once: true })
+        const headers = new Headers(request.headers)
+        headers.delete('X-Casal-Modelo')
+        request = new Request(request, { headers })
       }
-      return response
+      try {
+        const cache = await caches.open(CACHE).catch(() => null)
+        const hit = cache && await cache.match(request)
+        if (hit) { fim(); return hit }
+        const response = await fetchWithTimeout(request, 15000, { controller })
+        if (cache && response.status === 200 && !response.headers.get('Content-Type')?.includes('text/html')) {
+          event.waitUntil(cache.put(request, response.clone()).catch(() => {}))
+        }
+        if (modelo && response.body) return modeloCancelavel(response, controller, fim)
+        fim()
+        return response
+      } catch (erro) {
+        fim()
+        throw erro
+      }
     })())
     return
   }
@@ -97,8 +227,8 @@ self.addEventListener('fetch', (event) => {
     // e tambem o que destrava um aparelho que ja esta com o HTML velho preso.
     event.respondWith(
       fetchWithTimeout(
-        new Request(event.request.url, { cache: 'reload', credentials: 'same-origin' }),
-        6500
+        new Request(event.request, { cache: 'reload', credentials: 'same-origin' }),
+        6500, { verificarCorpo: true }
       )
         .then((res) => {
           if (res.status >= 500) return cachedShell()
@@ -135,17 +265,19 @@ self.addEventListener('fetch', (event) => {
   // Resultado: o aparelho ficava preso no fundo rosa por tempo indeterminado, e
   // de fora tudo parecia certo. O mesmo `cache: 'reload'` que a navegação já
   // usava logo acima resolve: força ir na rede e ignora o que estiver guardado.
-  event.respondWith(fetchWithTimeout(new Request(event.request.url, {
+  const codigo = ['script', 'style', 'worker', 'sharedworker'].includes(event.request.destination) ||
+    /\.(?:m?js|css|html?)$/i.test(url.pathname)
+  event.respondWith(fetchWithTimeout(new Request(event.request, {
     cache: 'reload',
     credentials: 'same-origin',
-  }), 9000).then(async (res) => {
-    if (!res.ok) return (await caches.match(event.request)) || res
+  }), 9000, { verificarCorpo: codigo }).then(async (res) => {
+    if (!res.ok) return (await cachedAsset(event.request)) || res
     if (res.status === 200 && !url.search) {
       const copy = res.clone()
       event.waitUntil(caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {}))
     }
     return res
-  }).catch(async () => (await caches.match(event.request)) || Response.error()))
+  }).catch(async () => (await cachedAsset(event.request)) || Response.error()))
 })
 
 // ------------------------------------------------------------------ push

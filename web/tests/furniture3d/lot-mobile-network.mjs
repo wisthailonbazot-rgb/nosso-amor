@@ -7,16 +7,9 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {build,preview} from 'vite'
 import {chromium} from 'playwright'
-import {FURNITURE_SIZES} from '../../src/render/furnitureSizes.js'
+import {fillTestLot} from './lot-layout-fixture.mjs'
 import {startApi} from '../disposable-api.mjs'
 
-const furnishings={
-  sala:'sofa coffee_table armchair rug tv speaker shelf lamp frame'.split(' '),
-  quarto:'bed wardrobe nightstand dresser mirror clock floor_cushion vanity petbed'.split(' '),
-  cozinha:'fridge stove dining_table chair chair washer microwave vase flowers'.split(' '),
-  varanda:'bench table stool chair desk bookcase_narrow lamp aquarium'.split(' '),
-  quintal:'pool tree picnic_table garden gardenstool hammock swing petbowl birdhouse'.split(' '),
-}
 const web=fileURLToPath(new URL('../../',import.meta.url))
 const temp=await mkdtemp(join(tmpdir(),'lote-rede-'))
 let api,app,browser,bedAttempts=0
@@ -42,22 +35,7 @@ try{
     assert.ok(login.ok())
     const {token}=await login.json()
     const house=await (await ctx.request.get('/api/house',{headers:{Authorization:'Bearer '+token}})).json()
-    let id=0
-    for(const room of house.rooms){
-      room.unlocked=true
-      const used=new Set()
-      room.items=furnishings[room.code].map(shape=>{
-        const [w,d]=FURNITURE_SIZES[shape]
-        for(let row=0;row<=room.h-d;row++)for(let col=0;col<=room.w-w;col++){
-          const cells=Array.from({length:w*d},(_,i)=>(row+Math.floor(i/w))*room.w+col+i%w)
-          if(cells.some(cell=>used.has(cell)))continue
-          cells.forEach(cell=>used.add(cell))
-          return {id:++id,code:'fixture_'+shape,shape,w,d,col,row,dir:0}
-        }
-        throw Error('Sem espaço para '+shape+' em '+room.code)
-      })
-    }
-    assert.equal(id,44)
+    fillTestLot(house)
     await ctx.route('**/api/house',route=>route.fulfill({json:house}))
     await ctx.addInitScript(token=>{
       localStorage.setItem('casal.token',token)

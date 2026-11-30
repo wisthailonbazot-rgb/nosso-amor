@@ -14,7 +14,7 @@ Duas travas que valem repetir, porque sao do tipo que some sem ninguem ver:
 
 from __future__ import annotations
 
-import time
+import sqlite3
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from .. import catalog, economy, missions, pet_care, push
 from ..clock import today, utcnow
-from ..db import IS_SQLITE, get_db
+from ..db import get_db
 from ..models import HouseMess, Pet, PetInteraction, Room, ShopItem, User
 from ..realtime import publish
 from ..schemas import moment_iso
@@ -249,7 +249,8 @@ def _cuddle_ready(pet: Pet):
 
 def _log(db: Session, pet: Pet, user: User, action: str, code: str, effect: dict) -> PetInteraction:
     entry = PetInteraction(
-        pet_id=pet.id, user_id=user.id, action=action, item_code=code, effect=effect
+        pet_id=pet.id, user_id=user.id, action=action, item_code=code, effect=effect,
+        created_at=utcnow().replace(tzinfo=None),
     )
     db.add(entry)
     return entry
@@ -293,38 +294,39 @@ def species_list() -> dict:
     }
 
 
+def _pet_state(db: Session) -> dict:
+    pet = get_pet(db)
+    report = pet_care.apply_decay(db, pet)
+    for outro in pet_care.all_pets(db):
+        if outro.id != pet.id:
+            pet_care.apply_decay(db, outro)
+    db.flush()
+    return {"pet": pet_out(db, pet), "since": report, "pets": pets_resumo(db), "max_pets": MAX_PETS}
+
+
+def _sqlite_busy(exc: OperationalError) -> bool:
+    # Os oito bits inferiores também identificam SQLITE_BUSY_SNAPSHOT.
+    return isinstance(exc.orig, sqlite3.OperationalError) and (
+        getattr(exc.orig, "sqlite_errorcode", 0) & 0xff
+    ) == sqlite3.SQLITE_BUSY
+
+
 @router.get("")
 def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    # Na primeira abertura da tela, o WebSocket atualiza `last_seen_at` quase no
-    # mesmo instante. Em SQLite, uma transacao que ja leu o Pet nao consegue ser
-    # promovida a escritora se outra conexao gravou nesse intervalo: ela falha
-    # imediatamente com SQLITE_BUSY, mesmo com `busy_timeout`. Refazemos a
-    # transacao inteira; repetir apenas o commit manteria o snapshot vencido.
-    for attempt in range(5):
-        try:
-            pet = get_pet(db)
-            report = pet_care.apply_decay(db, pet)
-            # Os OUTROS tambem envelhecem. Se so o ativo caisse, bastaria trocar
-            # de bichinho pra congelar o faminto — e o cuidado deixaria de custar.
-            for outro in pet_care.all_pets(db):
-                if outro.id != pet.id:
-                    pet_care.apply_decay(db, outro)
-            db.flush()
-            body = pet_out(db, pet)
-            response = {"pet": body, "since": report, "pets": pets_resumo(db), "max_pets": MAX_PETS}
-            db.commit()
-            if report["mess_born"]:
-                # o outro precisa ver a sujeira aparecer sem recarregar
-                publish("pet", body)
-            return response
-        except OperationalError as exc:
-            db.rollback()
-            locked = "database is locked" in str(exc).lower()
-            if not IS_SQLITE or not locked or attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
-
-    raise RuntimeError("tentativas de leitura do bichinho esgotadas")
+    try:
+        response = _pet_state(db)
+    except OperationalError as exc:
+        if not _sqlite_busy(exc):
+            raise
+        # Outra sessão alterou o banco depois da autenticação/leitura. Solte
+        # esse snapshot e aguarde a vez de escrever ANTES de reler os bichos.
+        db.rollback()
+        _reserve_care(db)
+        response = _pet_state(db)
+    db.commit()
+    if response["since"]["mess_born"]:
+        publish("pet", response["pet"])
+    return response
 
 
 @router.get("/items")
@@ -375,7 +377,7 @@ def choose(payload: ChooseIn, user: User = Depends(current_user), db: Session = 
     if payload.species not in catalog.PET_SPECIES_BY_CODE:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Essa espécie não existe")
 
-    now = utcnow()
+    now = utcnow().replace(tzinfo=None)
     pet.species = payload.species
     pet.name = payload.name.strip()
     pet.born_at = now
@@ -448,8 +450,8 @@ def adopt(payload: AdoptIn, user: User = Depends(current_user), db: Session = De
     pet.species = payload.species
     especie = catalog.PET_SPECIES_BY_CODE[payload.species]
     pet.name = (payload.name or "").strip() or especie["name"]
-    pet.born_at = now
-    pet.last_decay_at = now
+    pet.born_at = now.replace(tzinfo=None)
+    pet.last_decay_at = now.replace(tzinfo=None)
     pet.mess_debt = 0.0
     pet.decay_residue = {}
     pet.sick = False
@@ -549,12 +551,12 @@ def move(payload: MoveIn, user: User = Depends(current_user), db: Session = Depe
 def _reserve_care(db: Session) -> None:
     # SQLite ignora FOR UPDATE. Antes de ler o alvo, reserve o escritor com um
     # UPDATE sem linhas. A leitura da autenticação pode ter um snapshot vencido.
-    if IS_SQLITE:
+    if db.get_bind().dialect.name == "sqlite":
         reserve = update(Pet).where(false()).values(active=Pet.active)
         try:
             db.execute(reserve)
         except OperationalError as exc:
-            if "database is locked" not in str(exc).lower():
+            if not _sqlite_busy(exc):
                 raise
             db.rollback()
             db.execute(reserve)
@@ -774,7 +776,7 @@ def cuddle(user: User = Depends(current_user), db: Session = Depends(get_db), pe
                 f"{pet.name} já recebeu carinho. Daqui a {minutes} min ele quer de novo.",
             )
     result = pet_care.touch(db, pet, {"happiness": 4}, "pet", now)
-    pet.last_petted_at = now
+    pet.last_petted_at = now.replace(tzinfo=None)
     _log(db, pet, user, "pet", "", result["applied"])
 
     # CUIDAR PAGA. Ate 26/08 o bichinho so tirava dinheiro do casal: comida,

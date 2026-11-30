@@ -7,6 +7,19 @@ export function createLotFurniture({library,parent,place,onChange,onStatus}) {
   const waiting=new Set(),active=new Map(),ready=new Set()
   let lastCount=0,lastBusy=false,closed=false,focus=null
 
+  let pumpFrame=null
+  function schedulePump(){
+    if(closed || !waiting.size || pumpFrame!==null)return
+    // WebKit rejects outstanding fetches before pagehide. Starting another
+    // fetch from that rejection's microtask can target a departing document.
+    // Only refill on a rendering opportunity, coalescing simultaneous finishes.
+    if(typeof requestAnimationFrame==='undefined'){queueMicrotask(pump);return}
+    pumpFrame=requestAnimationFrame(()=>{
+      pumpFrame=null
+      pump()
+    })
+  }
+
   function launch(entry){
     waiting.delete(entry)
     const shape=entry.item.shape
@@ -16,7 +29,7 @@ export function createLotFurniture({library,parent,place,onChange,onStatus}) {
       const remaining=active.get(shape)-1
       if(remaining)active.set(shape,remaining)
       else active.delete(shape)
-      if(waiting.size)pump()
+      schedulePump()
     })
   }
 
@@ -169,6 +182,7 @@ export function createLotFurniture({library,parent,place,onChange,onStatus}) {
   }
   function dispose(){
     closed=true
+    if(pumpFrame!==null){cancelAnimationFrame(pumpFrame);pumpFrame=null}
     for(const shape of active.keys())library.cancel?.(shape)
     for(const e of entries.values())release(e.root)
     entries.clear();failed.clear();waiting.clear();ready.clear()

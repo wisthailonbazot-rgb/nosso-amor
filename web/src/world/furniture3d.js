@@ -1,10 +1,61 @@
-import { Group, Quaternion, Vector3 } from 'three'
+import { Group, Quaternion, Texture, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { tailoredSeat } from './furniture/tailoring.js'
 import { FURNITURE_SIZES } from '../render/furnitureSizes.js'
+import { fetchModel } from './modelFetch.js'
 
 const wallHeight = { frame: 1.12, frame_couple: 1.1, mirror: .75, clock: 1.52 }
 const vertical = new Vector3(0, 1, 0)
+
+// GLTFLoader normally turns each embedded PNG into an object URL and fetches it
+// back. During document replacement WebKit rejects that second, local fetch.
+function decodeEmbeddedImage(bytes, type, options, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  const decode = () => createImageBitmap(new Blob([bytes], { type }), {
+    ...options, colorSpaceConversion: 'none',
+  })
+  if (typeof requestAnimationFrame === 'undefined') return decode()
+
+  // WebKit can resolve the GLB body as the document is being discarded.
+  // Even createImageBitmap(Blob) can open an internal URL at that point.
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      cancelAnimationFrame(frame)
+      reject(signal.reason)
+    }
+    const frame = requestAnimationFrame(() => {
+      signal.removeEventListener('abort', cancel)
+      try { resolve(decode()) } catch (error) { reject(error) }
+    })
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+function embeddedImages(parser, signal, ownBitmap) {
+  return {
+    name: 'FurnitureEmbeddedImages',
+    loadTexture(index) {
+      const source = parser.json.textures[index].source
+      const image = parser.json.images?.[source]
+      if (image?.bufferView === undefined || !parser.textureLoader.isImageBitmapLoader) return null
+
+      // Seed the parser's decoded source cache. Its normal texture path still
+      // applies sampler, UV transforms, color space, cloning and associations.
+      const decoded = parser.sourceCache[source] ??= parser.getDependency('bufferView', image.bufferView)
+        .then(bytes => decodeEmbeddedImage(bytes, image.mimeType, parser.textureLoader.options, signal))
+        .then(bitmap => {
+          ownBitmap(bitmap)
+          const texture = new Texture(bitmap)
+          texture.userData = { ...image.extras, mimeType: image.mimeType }
+          texture.needsUpdate = true
+          return texture
+        })
+      // A damaged embedded image must reject this furniture source so the lot
+      // can display the local model and retry, even when Three returns null.
+      return Promise.all([decoded, parser.loadTexture(index)]).then(([, texture]) => texture)
+    },
+  }
+}
 
 /**
  * Asset geometry is baked in catalog cells, centered in X/Z with its feet at y=0.
@@ -12,13 +63,13 @@ const vertical = new Vector3(0, 1, 0)
  * Release an instance before dropping it. Dispose the library when leaving the world.
  */
 export function createFurnitureLibrary({ assetBase = (import.meta.env?.BASE_URL || '/') + 'modelos/moveis/', cancellable = false } = {}) {
-  const loader = new GLTFLoader()
   const sources = new Map()
   const transfers = new Map()
   const materials = new Map()
   const tailored = new Map()
   const geometries = new Set()
   const instances = new WeakSet()
+  const lifetime = new AbortController()
   let disposed = false
 
   function disposeMaterial(material) {
@@ -46,7 +97,16 @@ export function createFurnitureLibrary({ assetBase = (import.meta.env?.BASE_URL 
     // owns its cancellable fetch so leaving it cannot abort another viewer.
     const transfer = cancellable ? new AbortController() : null
     if (transfer) transfers.set(shape, transfer)
-    const request = transfer ? fetch(url, { signal: transfer.signal, priority })
+    const decoding = new Set()
+    let parseFailed = false
+    const loader = new GLTFLoader().register(parser => embeddedImages(parser, transfer?.signal || lifetime.signal, bitmap => {
+      if (disposed || parseFailed || transfer?.signal.aborted) {
+        bitmap.close()
+        throw transfer?.signal.reason || new Error('Decodificação de móvel encerrada')
+      }
+      decoding.add(bitmap)
+    }))
+    const request = transfer ? fetchModel(url, { signal: transfer.signal, priority })
       .then(async response => {
         if (!response.ok) {
           await response.body?.cancel()
@@ -59,6 +119,8 @@ export function createFurnitureLibrary({ assetBase = (import.meta.env?.BASE_URL 
       }) : loader.loadAsync(url)
     const promise = request
       .then(({ scene, parser }) => {
+        // The parsed scene now owns the images, including during stale-result disposal.
+        decoding.clear()
         const unique = new Set()
         scene.traverse(node => {
           if (!node.isMesh) return
@@ -89,7 +151,11 @@ export function createFurnitureLibrary({ assetBase = (import.meta.env?.BASE_URL 
         return { scene, depth: parser.json.asset.extras.depth }
       })
       .catch(error => {
+        parseFailed = true
+        for (const bitmap of decoding) bitmap.close()
+        decoding.clear()
         if (sources.get(shape) === promise) sources.delete(shape)
+        if (disposed && !transfer) throw new Error('Biblioteca de móveis encerrada')
         throw error
       }).finally(() => {
         if (transfers.get(shape) === transfer) transfers.delete(shape)
@@ -135,6 +201,7 @@ export function createFurnitureLibrary({ assetBase = (import.meta.env?.BASE_URL 
   function dispose() {
     if (disposed) return
     disposed = true
+    lifetime.abort()
     for (const shape of transfers.keys()) cancel(shape)
     for (const geometry of geometries) geometry.dispose()
     for (const material of tailored.values()) material.dispose()

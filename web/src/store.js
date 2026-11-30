@@ -24,10 +24,15 @@ let jaConectou = false
 const listeners = new Map()
 const ME_CACHE_KEY = 'casal.me.v1'
 
-function loadCachedMe() {
+function loadCachedMe(token) {
   try {
     const value = JSON.parse(localStorage.getItem(ME_CACHE_KEY) || 'null')
-    return value?.user?.id ? value : null
+    if (!value?.user?.id) return null
+    // O servidor assina a sessão. Aqui o identificador serve apenas para
+    // escolher o perfil local correto enquanto a resposta de /me não chega.
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const { sub } = JSON.parse(atob(payload))
+    return String(value.user.id) === sub ? value : null
   } catch {
     return null
   }
@@ -113,16 +118,18 @@ export const useStore = create((set, get) => ({
   connection: 'offline',
 
   async boot() {
-    if (!getToken()) {
+    const bootToken = getToken()
+    if (!bootToken) {
       set({ ready: true, user: null })
       return
     }
-    const cached = loadCachedMe()
+    const cached = loadCachedMe(bootToken)
     // Abre imediatamente com a última sessão confirmada. A atualização roda
     // abaixo; assim uma operadora lenta não deixa apenas o fundo rosa na tela.
     if (cached) set({ ...meState(cached), ready: true, connection: 'conectando' })
     try {
       await get().refreshMe()
+      if (getToken() !== bootToken) return
       get().connect()
       get().refreshUnread()
       // Abriu o app: a bandeja do celular nao pode continuar com a pilha de
@@ -131,6 +138,8 @@ export const useStore = create((set, get) => ({
     } catch (error) {
       // Falha de rede não significa senha inválida. Só um 401 do servidor pode
       // apagar uma sessão e o retrato local usado na abertura sem internet.
+      const currentToken = getToken()
+      if (currentToken && currentToken !== bootToken) return
       if (error?.status === 401) {
         setToken('')
         clearCachedMe()
@@ -145,7 +154,9 @@ export const useStore = create((set, get) => ({
   },
 
   async refreshMe() {
+    const token = getToken()
     const me = await api.get('/api/me', { timeoutMs: 10000 })
+    if (!token || token !== getToken()) return
     saveCachedMe(me)
     set(meState(me))
     // Reconfere o endereco de push deste aparelho. Ver `sincronizarPush`: o

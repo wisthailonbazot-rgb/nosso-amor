@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { normalizeQuarter } from './lotGeometry.js'
+import { retractedDoor } from './lotDoorLeaf.js'
 
 const paints = { rosa:'#eabdc4', azul:'#afc9d1', verde:'#aac0a7' }
 const wood = '#e4c5a3', metal = '#526157'
-const TAU = Math.PI * 2
 const identity = '#ffffff'
 
 // All modular walls share a unit box. A material gets one instanced draw even
@@ -98,7 +98,12 @@ export function createPartitionLayer(plan, materials, fullWalls, initialQuarter)
   function emit(key,e) {
     const handles = []
     if (e.kind === 'post') {
-      fitting(handles,key,'reboco',e.x,0,e.z,.142,e.h,.142,e.tint)
+      if (e.doorAxis) {
+        const vertical=e.doorAxis==='v'
+        fitting(handles,key,'carvalho',e.x,0,e.z,vertical?.034:.142,e.h,vertical?.142:.034,wood)
+      } else {
+        fitting(handles,key,'reboco',e.x,0,e.z,.142,e.h,.142,e.tint)
+      }
       return handles
     }
     const v = e.axis==='v', body=.858, hw=.071
@@ -124,21 +129,17 @@ export function createPartitionLayer(plan, materials, fullWalls, initialQuarter)
       if(fullWalls && !e.half)box('reboco',.5,0,head+.032,body,e.h-head-.032,.132,e.tint)
       return handles
     }
-    // The leaf swings into the adjacent cell and stays to one side of the
-    // passable centreline. In section its height follows the clipped jambs.
+    // Both neighboring cells may contain saved furniture. Keep the moving
+    // part inside the reveal, including in section and for a half-height gate.
     const jambHeight=fullWalls && !e.half?1.96:e.h
     box('pedra',.5,0,.001,body,.009,.139,'#ebe1ce')
-    for(const t of [hw+.019,1-hw-.019])box('carvalho',t,0,.012,.038,jambHeight-.012,.149,wood)
+    for(const t of [hw+.019,1-hw-.019])box('carvalho',t,0,.012,.038,jambHeight-.012,.034,wood)
     if(fullWalls && !e.half){
       box('carvalho',.5,0,jambHeight,body,.063,.15,wood)
       box('reboco',.5,0,jambHeight+.063,body,e.h-jambHeight-.063,.132,e.tint)
     }
-    const a=TAU*.243, along=Math.cos(a), into=Math.sin(a)
-    const dx=v?into:along, dz=v?along:into
-    const x=e.x+(v?0:.122), z=e.z+(v?.122:0)
-    const yaw=Math.atan2(-dz,dx), leafHeight=fullWalls && !e.half?1.90:Math.max(.07,e.h-.065)
-    fitting(handles,key,'carvalho',x+dx*.376,.014,z+dz*.376,.752,leafHeight,.038,wood,yaw)
-    if(fullWalls)fitting(handles,key,'metal',x+dx*.66-dz*.038,e.half?.77:.91,z+dz*.66+dx*.038,.104,.032,.057,metal,yaw)
+    const leafHeight=fullWalls && !e.half?1.90:Math.max(.07,e.h-.065)
+    retractedDoor(box,hw+.038,.014,leafHeight,wood)
     return handles
   }
   function remove(entry) {
@@ -158,14 +159,19 @@ export function createPartitionLayer(plan, materials, fullWalls, initialQuarter)
         next.set(key,{kind,axis,x,z,h,tint,half})
         for(const [px,pz] of [[x,z],[x+Number(!v),z+Number(v)]]){
           const point='p/'+px+'/'+pz
-          if(!next.has(point) || next.get(point).h<h)next.set(point,{kind:'post',x:px,z:pz,h,tint})
+          const previous=next.get(point)
+          // A freestanding door has a slim timber frame. Keep the full pier
+          // where wall, window or perpendicular runs actually meet.
+          const doorAxis=kind==='door' && (!previous || previous.doorAxis===axis)?axis:null
+          next.set(point,{kind:'post',x:px,z:pz,h:Math.max(previous?.h??0,h),
+            tint:previous && previous.h>=h?previous.tint:tint,doorAxis})
         }
       }
     }
     for(const [key,entry] of built)if(!next.has(key)){remove(entry);built.delete(key)}
     for(const [key,e] of next){
       const prev=built.get(key)
-      if(prev && prev.kind===e.kind && prev.h===e.h && prev.tint===e.tint)continue
+      if(prev && prev.kind===e.kind && prev.h===e.h && prev.tint===e.tint && prev.doorAxis===e.doorAxis)continue
       if(prev)remove(prev)
       built.set(key,{...e,handles:emit(key,e)})
     }

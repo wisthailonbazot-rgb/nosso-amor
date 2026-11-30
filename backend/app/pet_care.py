@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -311,21 +311,25 @@ def _settle_mess(db: Session, pet: Pet, now: datetime) -> int:
     return born
 
 
+def _utc_for_storage(value: datetime) -> datetime:
+    # As colunas do pet são TIMESTAMP sem fuso e a leitura assume UTC.
+    # Com um valor aware, o PostgreSQL faria o cast no fuso da conexão.
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
 def apply_decay(db: Session, pet: Pet, now: datetime | None = None) -> dict:
     """Envelhece o bichinho ate agora. Idempotente: chamar duas vezes nao dobra.
 
     Devolve o que aconteceu no caminho, pra tela poder contar o que ele passou.
     """
-    now = now or utcnow()
+    now = _utc_for_storage(now or utcnow())
     report = {"hours": 0.0, "mess_born": 0, "became_sick": False, "recovered": False}
     if not pet.species:
-        # sem especie escolhida ainda nao existe bichinho pra passar fome
-        pet.last_decay_at = now
+        # A escolha da espécie inicia esse relógio. Até lá, abrir a tela
+        # mantém a linha de espera intacta, inclusive em duas sessões.
         return report
 
-    last = pet.last_decay_at or now
-    if last.tzinfo is None:
-        last = last.replace(tzinfo=now.tzinfo)
+    last = _utc_for_storage(pet.last_decay_at or now)
     hours = (now - last).total_seconds() / 3600.0
     # Relogio pra tras (fuso, ajuste de servidor) nao "desdecai": so reancora.
     if hours <= 0:
@@ -395,7 +399,7 @@ def touch(db: Session, pet: Pet, changes: dict, action: str, now: datetime | Non
     if pet.sick and all(getattr(pet, s) >= RECOVERED for s in STATS):
         pet.sick = False
 
-    pet.last_interaction_at = now
+    pet.last_interaction_at = _utc_for_storage(now)
     return {"applied": applied, "xp": gained}
 
 

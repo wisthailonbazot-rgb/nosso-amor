@@ -796,16 +796,16 @@ def test_seed(client: TestClient) -> None:
             "apply_decay" not in pet_items and "db.commit()" not in pet_items,
             "GET /api/pet e /api/pet/items abrem juntos; duas gravacoes travam o SQLite",
         )
-        pet_read = pet_router.split('def read(', 1)[1].split(
-            '@router.get("/items")', 1
-        )[0]
+        # Duas sessões HTTP e um banco descartável próprio. Exercita o
+        # conflito de escrita e verifica também que o carinho só paga uma vez.
+        from test_pet_read_concurrency import PetReadConcurrency
+
+        caso = PetReadConcurrency("test_cuddle_while_other_profile_opens_pet")
+        resultado = caso.run()
         check(
-            "a abertura do pet refaz a transacao se o WebSocket ganhar a escrita",
-            all(marker in pet_read for marker in (
-                "for attempt in range(5)", "db.rollback()",
-                '"database is locked"', "time.sleep(",
-            )),
-            "o primeiro GET /api/pet pode voltar a falhar durante o last_seen do WebSocket",
+            "a abertura do pet durante o carinho le o estado confirmado e preserva uma recompensa",
+            resultado.wasSuccessful() and resultado.testsRun == 1,
+            "\n".join(trace for _, trace in resultado.errors + resultado.failures),
         )
 
         # --------------------------- funcao usada e nao definida no desenho

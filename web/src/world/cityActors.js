@@ -7,6 +7,7 @@ import { sampleWalk } from './cityWalkMotion.js'
 import { figureWorkshop } from './cityFigures.js'
 import { advanceTraffic, hasGreen, carOnCrosswalk } from './cityTraffic.js'
 import { curb } from './cityStreets.js'
+import {placeScenePet,usesPawTravel} from './petSceneTravel.js'
 
 const pi=Math.PI
 // Shared with the canvas city so the fallback can resume at the same gate.
@@ -109,9 +110,28 @@ export function createCityActors(scene,foley,inFrame=()=>true){
   const stopPose=createCityPetStop()
   const soundPose=foley && createCityStopFoley(foley)
   const collarWorld=new T.Vector3(),handWorld=new T.Vector3()
+  const wrist=new T.Vector3(0,-.29,.027),wristDirection=wrist.clone().normalize()
+  const handDirection=new T.Vector3(),handRotation=new T.Quaternion()
+  const walkingArms=[new T.Quaternion(),new T.Quaternion()]
+  let restoreArms=false
+  function bringHandsTogether(weight) {
+    // Both wrists can reach the same point ahead of the chest without
+    // stretching an arm. The walking pose resumes on the following frame.
+    for(const [index,arm] of arms.entries()){
+      walkingArms[index].copy(arm.quaternion)
+      const forward=.19
+      const down=-Math.sqrt(wrist.lengthSq()-arm.position.x**2-forward**2)
+      handDirection.set(-arm.position.x,down,forward).normalize()
+      handRotation.setFromUnitVectors(wristDirection,handDirection)
+      arm.quaternion.slerp(handRotation,weight)
+    }
+    restoreArms=true
+  }
   const headAnchor=new T.Vector3(),spineAnchor=new T.Vector3(),spineWorld=new T.Vector3()
   let petRig,head,spine,arms=[]
   let petOffsetX=0,petOffsetZ=0
+  const stride={}
+  let previousPetFrame=null
   let onArrival,nearSide=1,sideTarget=1
   const amber=new T.Color('#d58631'),green=new T.Color('#65b994'),red=new T.Color('#c65b45')
   const lampGeometry=new T.SphereGeometry(.041,8,6),signalMaterials=[]
@@ -130,11 +150,15 @@ export function createCityActors(scene,foley,inFrame=()=>true){
       Object.assign(player,atCell(restoredCell(placeByCode.get('casa').door)))
     }
     if(next.pet?.id!==state.pet?.id || next.walk?.id!==state.walk?.id)foley?.setTarget(null)
+    if(next.pet?.id!==state.pet?.id || next.pet?.species!==state.pet?.species ||
+      next.walk?.id!==state.walk?.id || next.walk?.progress?.leg?.departed_at!==state.walk?.progress?.leg?.departed_at)
+      previousPetFrame=null
     state=next;onArrival=next.onEnter
     const key=JSON.stringify(next.avatar||{})
     if(key!==mineKey){
       mine?.dispose();mine=workshop.person(next.avatar||{},'Avatar');root.add(mine.root);mineKey=key
       arms=mine.root.getObjectsByProperty('name','Braço')
+      restoreArms=false
     }
     const partnerSig=next.partnerAvatar || next.partnerName ? JSON.stringify([next.partnerAvatar,next.partnerName]):''
     if(partnerSig!==partnerKey){
@@ -195,6 +219,10 @@ export function createCityActors(scene,foley,inFrame=()=>true){
     const pose=run?sampleWalk(run,now):player
     const immediate=!hadFrame || !!run!==!!lastRun
     const speed=dt>0?Math.min(3,Math.hypot(pose.x-oldX,pose.z-oldZ)/dt):0
+    if(restoreArms){
+      arms.forEach((arm,index)=>arm.quaternion.copy(walkingArms[index]))
+      restoreArms=false
+    }
     putActor(mine,pose,dt,time,speed,reduced,immediate)
     // Keep the small animal on the camera-facing side as the path turns.
     const dot=.39*Math.cos(pose.yaw)-.92*Math.sin(pose.yaw)
@@ -214,12 +242,18 @@ export function createCityActors(scene,foley,inFrame=()=>true){
       petOffsetX+=(beside.x-track.x-petOffsetX)*settle
       petOffsetZ+=(beside.z-track.z-petOffsetZ)*settle
       const x=track.x+petOffsetX,z=track.z+petOffsetZ
-      pet.root.position.set(x,floorHeight(x,z),z)
       const facing=track.yaw+visit.yaw
-      pet.root.rotation.y=immediate?facing:smoothTurn(pet.root.rotation.y,facing,dt)
+      const yaw=immediate?facing:smoothTurn(pet.root.rotation.y,facing,dt)
       const action=track.moving?'andar':visit.action
+      // Side changes at corners can carry the small model faster than a
+      // walking stride can reach. Release the anchors during that correction.
+      const tracking=!immediate && !reduced && previousPetFrame!==null && dt>0 &&
+        now>=previousPetFrame && now-previousPetFrame<=150 && usesPawTravel(state.pet.species,action) &&
+        Math.hypot(x-pet.root.position.x,z-pet.root.position.z)<=2.1*dt+.00001
+      const travel=placeScenePet(pet.root,x,floorHeight(x,z),z,yaw,tracking && stride)
+      previousPetFrame=reduced || dt<=0?null:now
       soundPose?.(run,state.pet,action,inFrame(x,z))
-      pet.update(state.pet,action,time,dt,reduced)
+      pet.update(state.pet,action,time,dt,reduced,travel)
       // A species/accessory swap replaces the skinned assembly inside the same root.
       if(petRig!==pet.root.children[0]){
         petRig=pet.root.children[0]
@@ -232,13 +266,17 @@ export function createCityActors(scene,foley,inFrame=()=>true){
       }
       if(head){head.rotation.x+=visit.pitch;head.rotation.z+=visit.tilt}
       if(leash.visible){
+        const transfer=run || reduced || immediate?0:1-T.MathUtils.smoothstep(Math.abs(nearSide),.25,.95)
+        if(transfer>0)bringHandsTogether(transfer)
         const hand=arms[nearSide>=0?1:0]
-        hand.localToWorld(handWorld.set(0,-.29,.027))
+        hand.localToWorld(handWorld.copy(wrist))
         head.localToWorld(collarWorld.copy(headAnchor))
         spine.localToWorld(spineWorld.copy(spineAnchor))
         collarWorld.lerp(spineWorld,.42)
         for(let i=0;i<9;i++){
-          const t=i/8,x=T.MathUtils.lerp(handWorld.x,collarWorld.x,t),z=T.MathUtils.lerp(handWorld.z,collarWorld.z,t)
+          const t=i/8,bow=.10*transfer*Math.sin(pi*t)
+          const x=T.MathUtils.lerp(handWorld.x,collarWorld.x,t)+Math.sin(mine.root.rotation.y)*bow
+          const z=T.MathUtils.lerp(handWorld.z,collarWorld.z,t)+Math.cos(mine.root.rotation.y)*bow
           const y=T.MathUtils.lerp(handWorld.y,collarWorld.y,t)-.092*Math.sin(pi*t)
           lineData.set([x,Math.max(floorHeight(x,z)+.014,y),z],3*i)
         }

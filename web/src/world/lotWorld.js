@@ -12,6 +12,34 @@ import { createLotMarkers } from './lotMarkers.js'
 import { createFixtureEffects } from './lotFixtureEffects.js'
 import {createResidentTraffic} from './lotTraffic.js'
 import {createSceneFoley} from './sceneFoley.js'
+import {placeScenePet,usesPawTravel} from './petSceneTravel.js'
+
+export function updateLotPet(entry,walk,clock,dt,reduced,continuous) {
+  const {model,pet}=entry
+  model.root.visible=!!walk
+  const previous=entry.groundWalk
+  entry.groundWalk=null
+  if(!walk)return
+  const stepDistance=walk.travelled-entry.travelled
+  entry.travelled=walk.travelled
+  const {x,z,restSpot,restBlend}=walk
+  let travel
+  if(restBlend>0 && restSpot){
+    const lift=.10*Math.sin(restBlend*Math.PI)
+    placeScenePet(model.root,x+(restSpot.x-x)*restBlend,restSpot.y*restBlend+lift,
+      z+(restSpot.z-z)*restBlend,walk.yaw)
+  } else {
+    const sameRoom=entry.roomCode===pet.room_code
+    entry.roomCode=pet.room_code
+    if(!reduced)entry.groundWalk=walk
+    // Respawning or snapping to a cell changes position without adding steps
+    // to the resident's distance counter.
+    const tracking=continuous && previous===walk && sameRoom && !reduced && usesPawTravel(pet.species,walk.action)
+      && Math.hypot(x-model.root.position.x,z-model.root.position.z)<=stepDistance+.00001
+    travel=placeScenePet(model.root,x,0,z,walk.yaw,tracking && entry.stride)
+  }
+  model.update(pet,walk.action,clock,dt,reduced,travel)
+}
 
 function shellKey(plan,walls) {
   return JSON.stringify([walls,plan.cols,plan.rows,
@@ -93,7 +121,7 @@ export function createLotWorld(canvas,{onFailure}) {
       if(!entry || entry.species!==pet.species){
         if(entry){entry.model.root.removeFromParent();entry.model.dispose()}
         const model=createPetModel(pet,{detail:'scene'})
-        entry={species:pet.species,model,pet}
+        entry={species:pet.species,model,pet,stride:{}}
         residents.set(pet.id,entry);animals.add(model.root)
       }
       entry.pet=pet
@@ -146,6 +174,7 @@ export function createLotWorld(canvas,{onFailure}) {
     const interval=1000/30
     nextPaint=!nextPaint || now-nextPaint>interval*2 ? now+interval : nextPaint+interval
     const elapsed=lastFrame ? now-lastFrame : 33
+    const continuous=lastFrame>0 && elapsed>0 && elapsed<=100
     const dt=Math.min(.1,elapsed/1000)
     lastFrame=now;clock+=dt
     try {
@@ -153,17 +182,11 @@ export function createLotWorld(canvas,{onFailure}) {
       const walkers=traffic.update(state.plan,state.pets,{now:clock,dt,editing:state.editing,routines:state.routines,
         audibleRoom:state.activeRoom?.code ?? null,inFrame,onAudibleTarget:foley.setTarget,onFoley:foley.play,
         onStep:species=>window.casalSound?.('pet-step',species)})
-      for(const {model,pet} of residents.values()){
+      for(const entry of residents.values()){
+        const {pet}=entry
         const walk=walkers.get(pet.id)
-        model.root.visible=!!walk
+        updateLotPet(entry,walk,clock,dt,reduced.matches,continuous)
         if(!walk)continue
-        const {restBlend,restSpot,x,z}=walk
-        if(restBlend>0 && restSpot){
-          const lift=.10*Math.sin(restBlend*Math.PI)
-          model.root.position.set(x+(restSpot.x-x)*restBlend,restSpot.y*restBlend+lift,z+(restSpot.z-z)*restBlend)
-        } else model.root.position.set(x,0,z)
-        model.root.rotation.y=walk.yaw
-        model.update(pet,walk.action,clock,dt,reduced.matches)
         if(following && (pet.active || residents.size===1))view.track(walk.x,walk.z,dt)
       }
       markers.animate(clock)

@@ -4,6 +4,7 @@ import { LotGeometry } from './lotGeometry.js'
 import { createTileLayer } from './lotTiles.js'
 import { createPartitionLayer } from './lotPartitions.js'
 import { addLandscape } from './lotLandscape.js'
+import { retractedDoor } from './lotDoorLeaf.js'
 
 const WALL = 2.14
 const paint = { rosa: '#eabdc4', azul: '#afc9d1', verde: '#aac0a7' }
@@ -134,16 +135,24 @@ function openDoor(batch, e, box, cut) {
   }
   const h = 1.96
   box('pedra', 0.5, 0, 0, 1, 0.021, 0.26, '#f5e5cd')
-  for (const t of [0.047, 0.953]) box('carvalho', t, 0, 0.019, 0.085, h, 0.21, '#cba886')
+  // Mount the exterior leaf and its stops at the exterior face of the reveal.
+  const stopOffset = e.outwardSwing ? -.05 : 0
+  const stopDepth = e.outwardSwing ? .13 : .034
+  for (const t of [0.047, 0.953]) box('carvalho', t, stopOffset, 0.019, 0.085, h, stopDepth, '#cba886')
   box('carvalho', 0.5, 0, h - 0.04, 1, 0.091, 0.21, '#d2b18c')
   box('reboco', 0.5, 0, h + 0.051, 1, WALL - h - 0.051, 0.18, paint[e.style] || roomPaint[e.room.code])
   box('solid', 0.5, 0, WALL, 1, 0.035, 0.20, '#c0b199')
+  if (!e.outwardSwing) {
+    retractedDoor(box, .0895, .032, 1.86, '#d7b38c')
+    return
+  }
   const v = e.axis === 'v'
   const rad = Math.PI * 0.478
-  const along = Math.cos(rad), into = e.inward * Math.sin(rad)
+  const along = Math.cos(rad), into = -e.inward * Math.sin(rad)
   const dx = v ? into : along, dz = v ? along : into
   const yaw = Math.atan2(-dz, dx)
-  const hx = e.x + (v ? 0 : 0.095), hz = e.y + (v ? 0.095 : 0)
+  const hingeOffset = -e.inward * .093
+  const hx = e.x + (v ? hingeOffset : .095), hz = e.y + (v ? .095 : hingeOffset)
   const leaf = (mat, s, n, y, w, height, depth, tint) =>
     batch.box(mat, hx + dx * s - dz * n, y, hz + dz * s + dx * n, w, height, depth, tint, yaw)
   const leafHeight = 1.86
@@ -210,6 +219,13 @@ export function createLotArchitecture(plan, { fullWalls = false, viewQuarter = 0
       room.w, 0.06, room.h)
   }
   for (const e of wallRuns(plan)) {
+    if (e.door?.exterior) {
+      // Only a non-editable strip of the lot can receive a projected leaf.
+      // Two furnished sides (including an editable yard) need a clear reveal,
+      // independently of whether this particular saved layout is occupied.
+      const [col,row] = e.inward > 0 ? e.door.before : e.door.after
+      e.outwardSwing = !plan.rooms.some(r => col >= r.x && col < r.x+r.w && row >= r.y && row < r.y+r.h)
+    }
     if (fullWalls || e.internal) wall(batch, e, !fullWalls)
     else {
       batch.mask = e.face

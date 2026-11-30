@@ -18,21 +18,30 @@ export const RODANDO_EMPACOTADO =
     (window.location.hostname === 'localhost' && !!BASE))
 
 const TOKEN_KEY = 'casal.token'
+let sessionToken = ''
+let memoryOnly = false
 
 export function getToken() {
-  try {
-    return localStorage.getItem(TOKEN_KEY) || ''
-  } catch {
-    return ''
+  if (!memoryOnly) {
+    try {
+      sessionToken = localStorage.getItem(TOKEN_KEY) || ''
+    } catch {
+      // O armazenamento pode ficar inacessível depois de um login válido.
+    }
   }
+  return sessionToken
 }
 
 export function setToken(token) {
+  sessionToken = token || ''
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token)
+    if (sessionToken) localStorage.setItem(TOKEN_KEY, sessionToken)
     else localStorage.removeItem(TOKEN_KEY)
+    memoryOnly = false
   } catch {
-    /* modo privado do Safari pode recusar; o app segue com sessao de memoria */
+    // Uma leitura pode continuar devolvendo o token antigo mesmo quando a
+    // gravação ou a saída falhou. A identidade desta aba passa a valer em memória.
+    memoryOnly = true
   }
 }
 
@@ -93,35 +102,37 @@ async function request(method, path, body, options = {}) {
   // Um prazo explícito permite que a casca em cache assuma o controle e mostra
   // uma mensagem útil. Uploads podem pedir um prazo maior por opção.
   const { timeoutMs = 25000, signal: externalSignal, ...fetchOptions } = options
-  const controller = externalSignal ? null : new AbortController()
-  const timeout = controller
-    ? setTimeout(() => controller.abort('timeout'), timeoutMs)
-    : null
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (externalSignal?.aborted) cancel()
+  else externalSignal?.addEventListener('abort', cancel, { once: true })
+  let expired = false
+  const timeout = setTimeout(() => {
+    expired = true
+    cancel()
+  }, timeoutMs)
 
-  let response
+  let response, text
   try {
     response = await fetch(apiUrl(path), {
       method,
       headers,
       body: payload,
       ...fetchOptions,
-      signal: externalSignal || controller.signal,
+      signal: controller.signal,
     })
-  } catch (error) {
-    const demorou = controller?.signal.aborted || error?.name === 'AbortError'
-    throw new ApiError(
-      0,
-      demorou
-        ? 'A conexão demorou demais. Confira os dados móveis e tente novamente.'
-        : 'Sem conexão com o servidor'
-    )
+    if (response.status === 204) return null
+    // Há operadoras que entregam os cabeçalhos e interrompem o restante.
+    text = await response.text()
+  } catch {
+    if (expired) throw new ApiError(0, 'A conexão demorou demais. Confira os dados móveis e tente novamente.')
+    if (externalSignal?.aborted) throw new ApiError(0, 'Pedido cancelado.')
+    throw new ApiError(0, 'Sem conexão com o servidor')
   } finally {
-    if (timeout) clearTimeout(timeout)
+    clearTimeout(timeout)
+    externalSignal?.removeEventListener('abort', cancel)
   }
 
-  if (response.status === 204) return null
-
-  const text = await response.text()
   let data = null
   try {
     data = text ? JSON.parse(text) : null
@@ -131,8 +142,8 @@ async function request(method, path, body, options = {}) {
 
   if (!response.ok) {
     const detail = (data && data.detail) || (typeof data === 'string' ? data : '') || 'Deu erro'
-    // 401 em qualquer rota = sessao morreu. Limpa e deixa o App mandar pro login.
-    if (response.status === 401) setToken('')
+    // Uma resposta da identidade anterior pode chegar depois de um novo login.
+    if (response.status === 401 && token && getToken() === token) setToken('')
     throw new ApiError(response.status, detail, data)
   }
   return data
