@@ -1,0 +1,19 @@
+.cozinha-inicio { text-align: left; }
+.cozinha-ritmo { border: 0; padding: 0; margin: 1rem 0 .5rem; display: flex; gap: .5rem; }
+.cozinha-ritmo legend { margin-bottom: .4rem; font-weight: bold; }
+.cozinha-ritmo label { display: flex; align-items: center; gap: .35rem; padding: .5rem .75rem; min-height: 44px; border: 1px solid currentColor; border-radius: .75rem; cursor: pointer; }
+.cozinha-ritmo input { width: 1rem; height: 1rem; flex: 0 0 1rem; margin: 0; padding: 0; accent-color: #2e664b; }
+.cozinha-ritmo label:focus-within { outline: 2px solid #2e664b; outline-offset: 2px; }
+.cozinha-ritmo label:has(:checked) { background: #f6e1c4; color: #53341d; }
+.cozinha-guia { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .5rem; margin: .35rem 0; }
+.cozinha-guia > span { font-size: .8rem; font-weight: bold; }
+.cozinha-guia button { min-height: 44px; padding: .4rem .7rem; background: #2e664b; color: white; border: 0; border-radius: .65rem; font: inherit; font-weight: bold; cursor: pointer; }
+.cozinha-guia button:disabled { background: #ece6da; color: #53493c; cursor: default; }
+
+.cozinha-miniatura { display: block; width: 100%; height: clamp(72px, 17svh, 152px); object-fit: cover; object-position: center; border-radius: .75rem; }
+@media (max-height: 540px) {
+  .cozinha-inicio { display: flow-root; }
+  .cozinha-miniatura { float: right; width: 28%; height: 65px; margin: 0 0 .3rem .6rem; }
+  .cozinha-inicio .btn { clear: both; }
+}
+.cozinha-mao { margin: .25rem 0; font-size: .85rem; }

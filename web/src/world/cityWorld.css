@@ -13,7 +13,7 @@
   touch-action: none;
   background: #dddccd;
 }
-@media(max-width:699px){.city-world[data-view="overview"] .city-world-drawing{height:clamp(254px,min(78vw,45svh),450px)}}
+@media(max-width:699px){.city-world:is([data-view="overview"],[data-view="free-overview"]) .city-world-drawing{height:clamp(254px,min(78vw,45svh),450px)}}
 .city-world-drawing canvas { width: 100%; height: 100%; display: block; }
 .city-world-drawing canvas:focus-visible,.city-world-tools button:focus-visible {
   outline: 3px solid #295a55;

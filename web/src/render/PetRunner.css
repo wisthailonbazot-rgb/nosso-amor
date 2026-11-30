@@ -1,0 +1,21 @@
+.runner-viewport-full {
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  justify-items: center;
+  margin-bottom: 6px;
+}
+
+/* Reserva céu para o arco inteiro mesmo com o telefone deitado. */
+.runner-viewport-full > .runner-frame.cheia {
+  width: min(100%, calc(100cqh * 320 / 150));
+  height: 100%;
+  margin: 0;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .runner-viewport-full + #controles-corrida {
+    margin-block: 0;
+  }
+}

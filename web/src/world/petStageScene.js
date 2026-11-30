@@ -62,12 +62,24 @@ export async function mountPetStage(canvas, read, fail, signal) {
     cleanups.push(makeGarden(scene,renderer,refresh))
 
     scene.background=new THREE.Color('#d7c8a8')
+    const horizon=new THREE.Mesh(
+      new THREE.CylinderGeometry(32,32,36,96,1,true),
+      new THREE.MeshBasicMaterial({side:THREE.BackSide,fog:false,toneMapped:false})
+    )
+    horizon.visible=false
+    scene.add(horizon)
+    cleanups.push(()=>{horizon.geometry.dispose();horizon.material.dispose()})
     function backdrop(map) {
       if(disposed) {map.dispose(); return}
       map.colorSpace=THREE.SRGBColorSpace
-      scene.background=map
+      // An even number of mirrored panels joins both edges, including the seam at 360°.
+      map.wrapS=THREE.MirroredRepeatWrapping
+      map.repeat.x=4
+      map.offset.x=.5
+      horizon.material.map=map
+      horizon.material.needsUpdate=true
+      horizon.visible=true
       cleanups.push(()=>map.dispose())
-      cropBackdrop()
       refresh()
     }
     new THREE.TextureLoader().load('/cenarios/jardim-serra.webp',backdrop,undefined,()=>{
@@ -149,16 +161,6 @@ export async function mountPetStage(canvas, read, fail, signal) {
       }
     }
 
-    function cropBackdrop() {
-      const tex=scene.background
-      if(!tex.isTexture) return
-      const ratio=(tex.image.width/tex.image.height) || 1.5
-      // O horizonte fotográfico ocupa a parte superior da janela. O resto fica sob o terreno.
-      const span=0.70, aspect=camera.aspect/span
-      const u=Math.min(1,aspect/ratio), v=Math.min(1,ratio/aspect)
-      tex.repeat.set(u,v/span)
-      tex.offset.set((1-u)*0.43,1-v/span-(1-v)*0.66)
-    }
     function resize() {
       const w=canvas.clientWidth,h=canvas.clientHeight
       if(!w || !h) return
@@ -171,7 +173,6 @@ export async function mountPetStage(canvas, read, fail, signal) {
       if(!layoutChanged) return
       lastSize=key
       lens.layout(w/h,!!game)
-      cropBackdrop()
       game?.setWidth((lens.wide.z-1.32)*0.296*camera.aspect-0.17)
       constrain(actor.position,true)
       constrain(dest,called)
@@ -416,7 +417,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
         previous=timestamp
         elapsed+=dt
         advance(dt,movement.matches)
-        const cameraMoving=lens.track(close,movement.matches,dt,read().pet.species)
+        const cameraMoving=lens.track(close,movement.matches,dt,read().pet.species,!!playGame)
         renderer.render(scene,camera)
         const game=read().playGame
         if(cameraMoving || (!movement.matches && !game?.paused) || (game && !game.paused && game.phase!=='ready')
@@ -451,7 +452,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
       refresh()
     }
     function down(e) {
-      if(read().arrastando || !e.isPrimary || e.button!==0) return
+      if(read().arrastando || read().playGame || !e.isPrimary || e.button!==0) return
       pointRay(e)
       const touch=ray.intersectObject(model.root,true)[0]
       if(touch) {
@@ -463,12 +464,10 @@ export async function mountPetStage(canvas, read, fail, signal) {
         react(act,act==='rolar'?1.85:1.24)
         pointerUntil=reactUntil
         read().onPoke?.(act)
-      } else if(ray.ray.intersectPlane(floor,hit) && hit.z>=-4.5 && !pendingPoint) {
-        const requested=constrain(hit.clone(),true)
-        pendingPoint=requested
-        Promise.resolve(read().onCall?.()).then(ok=>{
-          if(!ok && pendingPoint===requested) pendingPoint=null
-        },()=>{if(pendingPoint===requested) pendingPoint=null})
+      } else {
+        gesture={kind:'background',id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,
+          target:ray.ray.intersectPlane(floor,hit) && hit.z>=-4.5 ? constrain(hit.clone(),true) : null}
+        canvas.setPointerCapture?.(e.pointerId)
       }
     }
     function move(e) {
@@ -487,6 +486,17 @@ export async function mountPetStage(canvas, read, fail, signal) {
       }
       if(gesture.id!==e.pointerId) return
       const gap=Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)
+      if(gesture.kind==='background'){
+        if(!gesture.moved && gap<=5)return
+        gesture.moved=true
+        if(!read().playGame){
+          lens.orbit(e.clientX-gesture.x,e.clientY-gesture.y)
+          refresh()
+        }
+        gesture.x=e.clientX
+        gesture.y=e.clientY
+        return
+      }
       gesture.x=e.clientX
       gesture.y=e.clientY
       pointRay(e)
@@ -502,7 +512,17 @@ export async function mountPetStage(canvas, read, fail, signal) {
       pointerUntil=reactUntil
       if(award) {lastStroke=performance.now();read().onPoke?.('carinho')}
     }
-    function up() {gesture=null}
+    function up(e) {
+      if(gesture?.id!==e.pointerId)return
+      const {kind,moved,target}=gesture
+      gesture=null
+      if(kind!=='background' || moved || e.type!=='pointerup' || !target || pendingPoint ||
+        read().arrastando || read().playGame)return
+      pendingPoint=target
+      Promise.resolve(read().onCall?.()).then(ok=>{
+        if(!ok && pendingPoint===target)pendingPoint=null
+      },()=>{if(pendingPoint===target)pendingPoint=null})
+    }
     function wake() {previous=0; refresh()}
     function listen(on,event,handler) {
       on.addEventListener(event,handler)

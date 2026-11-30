@@ -22,9 +22,12 @@ import secrets
 import shutil
 import subprocess
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
+
+from .chat_audio_compat import remove_webm
 
 from .config import (
     MAX_UPLOAD_MB,
@@ -318,6 +321,12 @@ def remove(*names: str) -> None:
         if not name:
             continue
         candidate = os.path.normpath(os.path.join(STORAGE_DIR, name))
+        if name.endswith(".webm") and os.path.dirname(candidate) == STORAGE_DIR:
+            try:
+                remove_webm(Path(candidate))
+            except OSError as exc:
+                raise HTTPException(409, "Não consegui apagar o áudio agora. Tente de novo.") from exc
+            continue
         if candidate.startswith(STORAGE_DIR) and os.path.isfile(candidate):
             try:
                 os.remove(candidate)

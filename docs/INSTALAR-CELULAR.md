@@ -2,7 +2,7 @@
 
 ## Android
 
-1. Copie o [APK Android 1.2.2](../releases/NossoApp-casal-1.2.2-android.apk) para o aparelho.
+1. Copie o [APK Android 1.3.0](../releases/NossoApp-casal-1.3.0-android.apk) para o aparelho.
 2. Autorize a instalação desta fonte quando o Android pedir.
 3. Instale e abra **Nosso app**.
 4. Entre com o mesmo login já usado no navegador.

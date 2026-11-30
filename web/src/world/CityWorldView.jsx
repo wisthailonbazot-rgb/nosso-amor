@@ -21,7 +21,7 @@ export default function CityWorldView(props){
   useLayoutEffect(()=>{
     const canvas=document.createElement('canvas')
     canvas.tabIndex=0
-    canvas.setAttribute('aria-label','Bairro em 3D. Toque para caminhar ou escolher um lugar. Use as setas para andar e Enter na porta para selecionar.')
+    canvas.setAttribute('aria-label','Bairro em 3D. Toque para caminhar ou escolher um lugar. Arraste para girar. Use dois dedos para deslocar e ajustar o zoom. Use as setas para andar e Enter na porta para selecionar.')
     host.current.append(canvas)
     let alive=true,world
     const fail=()=>{
@@ -60,7 +60,10 @@ export default function CityWorldView(props){
       if(place){gesture.current.type='identify';identify(place)}
     },460)
   }
-  function free(){engine.current?.free();setMode('free')}
+  function free(){
+    engine.current?.free()
+    setMode(previous=>previous==='overview' || previous==='free-overview'?'free-overview':'free')
+  }
   function move(e){
     const world=engine.current,g=gesture.current
     if(!world)return
@@ -77,8 +80,8 @@ export default function CityWorldView(props){
       free();world.setZoom(span/g.span,c.x,c.y);world.pan(anchor,world.floorPoint(c.x,c.y))
       g.point=c;g.span=span;return
     }
-    if((g.type==='tap' || g.type==='identify') && distance(g.origin,p)>5){clearTimeout(hold.current);g.type='pan';free()}
-    if(g.type==='pan')world.pan(world.floorPoint(g.point.x,g.point.y),world.floorPoint(p.x,p.y))
+    if((g.type==='tap' || g.type==='identify') && distance(g.origin,p)>5){clearTimeout(hold.current);g.type='orbit';identify(null);free()}
+    if(g.type==='orbit')world.orbit(p.x-g.point.x,p.y-g.point.y)
     g.point=p
   }
   function end(e,cancel=false){
@@ -87,8 +90,9 @@ export default function CityWorldView(props){
     if(!fingers.current.has(e.pointerId))return
     fingers.current.delete(e.pointerId)
     if(!cancel && g?.type==='tap'){const p=coords(e);engine.current?.tap(p.x,p.y)}
-    const [remaining]=fingers.current.values()
-    gesture.current=remaining?{type:'pan',point:remaining}:null
+    const [a,b]=fingers.current.values()
+    if(b)gesture.current={type:'pinch',point:center(a,b),span:Math.max(1,distance(a,b))}
+    else gesture.current=a?{type:'orbit',point:a}:null
   }
   return <section className="city-world" data-view={mode} aria-label="Maquete do bairro">
     <div className="city-world-drawing" ref={host} onPointerDown={down} onPointerMove={move}

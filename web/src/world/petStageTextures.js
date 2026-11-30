@@ -42,7 +42,7 @@ export function clearing(x, z) {
   return Math.abs(x - center) - (1.15 + 0.36 * Math.cos(z * 0.8) + 0.19 * z)
 }
 
-export const GROUND = { width: 20, depth: 16, z: -2 }
+export const GROUND = { width: 26, depth: 26, z: 0 }
 export function tintTerrain(geometry) {
   const p=geometry.attributes.position, colors=[], tint=new THREE.Color()
   const earth = new THREE.Color('#fff3d8'), moss = new THREE.Color('#a6b27b')
@@ -50,7 +50,7 @@ export function tintTerrain(geometry) {
     const x=p.getX(i), z=-p.getY(i)+GROUND.z
     const edge=clearing(x,z)*1.8+noise(x*2,z*2)*0.8
     tint.copy(earth).lerp(moss,smooth(THREE.MathUtils.clamp(edge,0,1)))
-    const fade=smooth(THREE.MathUtils.clamp((z+9.8)/3.4,0,1))
+    const fade=smooth(THREE.MathUtils.clamp((12.9-Math.hypot(x,z))/3.4,0,1))
     colors.push(tint.r,tint.g,tint.b,fade)
   }
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))

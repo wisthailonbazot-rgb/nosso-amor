@@ -18,8 +18,8 @@ export const PET_X = 60
  * botão a mais sem motivo — e o jogo continuaria sendo "toque pra pular".
  */
 const TIPOS = {
-  pedra: { altura: 'baixo', pontos: 0 },
-  tronco: { altura: 'baixo', pontos: 0 },
+  pedra: { altura: 'baixo', pontos: 0, alcance: 7, alturaPx: 14 },
+  tronco: { altura: 'baixo', pontos: 0, alcance: 11, alturaPx: 12 },
   galho: { altura: 'alto', pontos: 0 },
   abelha: { altura: 'alto', pontos: 0 },
   petisco: { altura: 'baixo', pontos: 1 },
@@ -70,13 +70,14 @@ export function tickRunner(j, width, onScore, onHit, finish) {
   const noAlto = j.y < -14 // pulou o bastante pra passar por cima
   const agachado = j.abaixado > 0 && !j.noAr
   for (const c of j.coisas) {
-    if (c.pego || c.x > petX + 12 || c.x < petX - 14) continue
+    if (c.pego) continue
     const regra = TIPOS[c.tipo]
+    if (regra.alcance !== undefined) {
+      if (Math.abs(c.x - petX) > regra.alcance) continue
+    } else if (c.x > petX + 12 || c.x < petX - 14) continue
 
     // Quem escapa de quê: do obstáculo BAIXO se escapa pulando; do ALTO,
     // abaixando. É a regra inteira do jogo, num lugar só.
-    const escapou = regra.altura === 'baixo' ? noAlto : agachado
-
     if (regra.pontos) {
       // ponto: o de cima só é alcançado no ar, o de baixo só no chão
       const alcancou = regra.altura === 'alto' ? noAlto : !noAlto && !agachado
@@ -85,7 +86,9 @@ export function tickRunner(j, width, onScore, onHit, finish) {
       j.pontos = Math.min(TETO_PONTOS, j.pontos + regra.pontos)
       onScore(j)
       if (j.pontos >= TETO_PONTOS) return finish(j)
-    } else if (!escapou && j.piscando <= 0) {
+    } else if (j.piscando <= 0) {
+      const escapou = regra.altura === 'alto' ? agachado : -j.y >= regra.alturaPx
+      if (escapou) continue
       c.pego = true
       j.vidas -= 1
       j.piscando = 40

@@ -8,7 +8,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { chromium, devices } from 'playwright'
 import { createServer } from 'vite'
 
 test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeout: 110000 }, async () => {
@@ -74,26 +74,29 @@ test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeo
     })
     assert.ok([200, 409].includes(chosen.status))
     const before = (await (await fetch(api + '/api/pet', { headers })).json()).pet
+    const wallet = async () => (await (await fetch(api + '/api/wallet/history', { headers })).json())
+    const balanceBefore = (await wallet()).balance
     vite = await createServer({
       root: web,
       logLevel: 'error',
       cacheDir: path.join(temp, 'cache'),
-      server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { '/api': api } }
+      server: { host: '127.0.0.1', port: 0, hmr: false, proxy: { '/api': api, '/ws': { target: api, ws: true } } }
     })
     await vite.listen()
     browser = await chromium.launch({
       channel: 'chrome',
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     })
-    const page = await browser.newPage({ viewport: { width: 404, height: 810 } })
+    const page = await browser.newPage({ ...devices['Pixel 7'], deviceScaleFactor: 1, serviceWorkers: 'block' })
     await page.addInitScript((value) => localStorage.setItem('casal.token', value), token)
-    await page.goto(vite.resolvedUrls.local[0] + 'tests/runner-games.html')
+    await page.goto(vite.resolvedUrls.local[0] + 'jogos')
     await page.locator('.runner-frame canvas[data-render="3d"]').waitFor()
+    await page.getByRole('link', { name: 'Jogos' }).waitFor()
     const posted = []
     page.on('request', (r) => {
       if (r.method() === 'POST' && r.url().endsWith('/api/pet/game')) posted.push(r.postDataJSON())
     })
-    await page.getByRole('button', { name: 'Começar a corrida' }).click()
+    await page.getByRole('button', { name: 'Começar a corrida' }).tap()
     // Deterministic sequence of collectibles followed by low hazards. Score,
     // collisions and result submission all use the normal live game loop.
     await page.evaluate(() => {
@@ -105,6 +108,10 @@ test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeo
       {},
       { timeout: 45000 }
     )
+    await page.getByRole('button', { name: 'Bolinha', exact: true }).tap()
+    await page.getByRole('button', { name: 'Corrida', exact: true }).tap()
+    await page.getByText('Corrida pausada').waitFor()
+    await page.getByRole('button', { name: 'Continuar corrida' }).tap()
     await page.evaluate(() => {
       Math.random = () => 0.55
     })
@@ -124,6 +131,9 @@ test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeo
     assert.ok(result.coins > 0)
     const persisted = (await (await fetch(api + '/api/pet', { headers })).json()).pet
     assert.equal(persisted.stats.energy, result.pet.stats.energy)
+    const history = await wallet()
+    assert.equal(history.balance, balanceBefore + result.coins)
+    assert.equal(history.items.filter(item => item.source === 'minigame').length, 1)
     console.log(
       'Corrida confirmada pela API:',
       JSON.stringify({

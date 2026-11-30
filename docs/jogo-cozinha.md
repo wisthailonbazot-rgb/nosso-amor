@@ -1,5 +1,7 @@
 # Cozinha do Amor — o 5º jogo
 
+Desde a versão 1.3.0, o modo padrão é **Tranquilo**. São quatro pedidos em seis minutos, com uma comanda por vez. O botão **Próximo passo** leva o cozinheiro até a estação indicada. A comida pronta espera e um prato errado pode ser corrigido. A cozinha tem vista 3D giratória e vista 2D. O desenho original abaixo continua como referência para o modo **Clássico**.
+
 Documento de projeto. Escrito **antes** do código, porque a decisão difícil aqui
 não é desenhar: é como dois celulares jogam a mesma partida em tempo real sem o
 jogo ficar mole.

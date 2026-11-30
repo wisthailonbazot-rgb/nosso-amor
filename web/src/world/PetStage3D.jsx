@@ -59,7 +59,7 @@ export default function PetStage3D(props) {
 
   const label = props.playGame
     ? `Brincadeira de buscar com ${props.pet.name}. Toque no chão, arraste para lançar ou use os botões Jogar perto e Jogar longe.`
-    : `Jardim de ${props.pet.name}. Toque no animal para interagir ou no chão para chamar.`
+    : `Jardim de ${props.pet.name}. Toque no animal para interagir ou no chão para chamar. Arraste o fundo para girar a vista.`
   return <div className="pet-garden-view" data-renderer={mode}>
     <div className="pet-garden-toolbar">
       {props.children}

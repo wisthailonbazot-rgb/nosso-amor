@@ -231,32 +231,83 @@ function Audio({ src, duration }) {
   if (guardado.current.caminho !== caminho) guardado.current = { caminho, url: src }
   const fixo = guardado.current.url
 
+  const tentativa = useRef(0)
+  const prazo = useRef()
+  const compativel = useRef(false)
+  const ativo = useRef(false)
+
+  function encerrar() {
+    clearTimeout(prazo.current)
+    tentativa.current++
+    ativo.current = false
+    setTocando(false)
+  }
+
+  useEffect(() => {
+    const el = ref.current
+    return () => {
+      clearTimeout(prazo.current)
+      tentativa.current++
+      el.onerror = null
+      el.pause()
+    }
+  }, [])
+
   async function alternar() {
     const el = ref.current
     if (!el) return
-    if (!el.paused) {
+    if (ativo.current) {
+      encerrar()
       el.pause()
-      setTocando(false)
       return
     }
+    const webm = caminho.endsWith('.webm')
+    const id = ++tentativa.current
+    ativo.current = true
+    setTocando(true)
     setErro('')
-    try {
-      await el.play()
-      setTocando(true)
-    } catch (e) {
-      // AQUI ESTAVA UMA FALHA CALADA: `el.play()` devolve uma Promise, e a
-      // recusa dela nunca era lida. O botão virava ❚❚, nada tocava e nada
-      // aparecia na tela.
-      //
-      // E não basta traduzir o nome do erro. `NotSupportedError` sai igual
-      // de "este formato não toca aqui" e de "o arquivo não veio" (um 401 ou
-      // um 404 chegam no elemento como o MESMO erro) — culpar o formato do
-      // aparelho sem saber é exatamente o tipo de chute que já custou caro
-      // nesta rodada. Então a tela vai LER o endereço e dizer o que voltou.
-      setTocando(false)
-      setErro('Não consegui tocar. Conferindo o porquê…')
-      setErro(await porQueNaoTocou(el, fixo, e))
+
+    async function tocar(usarAAC) {
+      clearTimeout(prazo.current)
+      if (usarAAC && !compativel.current) {
+        const url = new URL(src, location.href)
+        url.searchParams.set('compat', 'aac')
+        el.src = url.href
+        compativel.current = true
+      } else if (el.error) {
+        el.load()
+      }
+      if (webm && !usarAAC) {
+        // Alguns decodificadores aceitam play() e recebem os bytes, mas o
+        // relógio nunca sai de zero. O toque de pausa cancela esta tentativa.
+        prazo.current = setTimeout(() => {
+          if (tentativa.current === id && el.currentTime === 0) tocar(true)
+        }, 4500)
+      }
+      async function falhou(e) {
+        if (!ativo.current || tentativa.current !== id || usarAAC !== compativel.current) return
+        if (webm && !usarAAC && (e?.name === 'NotSupportedError' || [3, 4].includes(el.error?.code))) {
+          return tocar(true)
+        }
+        clearTimeout(prazo.current)
+        ativo.current = false
+        setTocando(false)
+        if (e?.name === 'NotAllowedError') {
+          setErro('Toque em Tocar para iniciar o áudio.')
+        } else {
+          const motivo = await porQueNaoTocou(el, usarAAC ? src : fixo, e, usarAAC)
+          if (tentativa.current === id) setErro(motivo)
+        }
+      }
+      // O decoder também pode falhar depois que a promessa de play resolveu.
+      el.onerror = () => falhou(el.error)
+      try {
+        await el.play()
+      } catch (e) {
+        await falhou(e)
+      }
     }
+    await tocar(compativel.current || (webm && !el.canPlayType('audio/webm; codecs="opus"')))
   }
 
   return (
@@ -280,7 +331,9 @@ function Audio({ src, duration }) {
         <audio
           ref={ref}
           src={fixo}
-          onEnded={() => setTocando(false)}
+          onEnded={encerrar}
+          onPause={e => { if (e.currentTarget.paused && !e.currentTarget.error) encerrar() }}
+          onTimeUpdate={e => { if (e.currentTarget.currentTime > 0) clearTimeout(prazo.current) }}
           preload="none"
         />
       </div>
@@ -298,18 +351,19 @@ function Audio({ src, duration }) {
  * resolve a dúvida em uma linha, e é o que separa uma mensagem verdadeira de uma
  * acusação errada ao aparelho da pessoa.
  */
-async function porQueNaoTocou(el, url, erro) {
+async function porQueNaoTocou(el, url, erro, copiaAAC = false) {
   const codigo = el?.error?.code
   if (codigo === 2) return 'A internet caiu no meio do áudio. Tenta de novo.'
   if (codigo === 3) return 'O arquivo deste áudio chegou corrompido.'
   try {
-    const r = await fetch(url, { cache: 'no-store' })
+    const r = await fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-0' } })
     if (r.status === 401 || r.status === 403) {
       return 'O endereço deste áudio venceu. Puxa a conversa pra baixo pra recarregar.'
     }
     if (r.status === 404) return 'Este áudio não está mais no servidor.'
     if (!r.ok) return `O servidor recusou o áudio (${r.status}).`
-    const bytes = Number(r.headers.get('content-length') || 0)
+    if (copiaAAC) return 'Não consegui tocar a cópia compatível. Toque para tentar de novo.'
+    const bytes = Number(r.headers.get('content-range')?.split('/')[1] || r.headers.get('content-length') || 0)
     if (bytes === 0) return 'Este áudio foi gravado vazio (0 byte) — não há som nele.'
     const tipo = r.headers.get('content-type') || '?'
     return `O arquivo chegou inteiro (${tipo}, ${(bytes / 1024).toFixed(0)} KB), mas este navegador não sabe tocar esse formato.`
@@ -433,7 +487,7 @@ function Bolha({ msg, minha, citada, autorCitado, marcada, onMarcar, onResponder
           </a>
         )}
 
-        {msg.type === 'audio' && <Audio src={mediaUrl(msg.media)} duration={msg.duration_ms} />}
+        {msg.type === 'audio' && <Audio key={msg.media?.split('?')[0]} src={mediaUrl(msg.media)} duration={msg.duration_ms} />}
 
         {msg.type === 'video' && (
           <video

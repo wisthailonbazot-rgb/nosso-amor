@@ -9,6 +9,43 @@ import { diagnosticarAudio, ondeEstamos } from '../audioDiag'
 import { abrirPergunta, linkParaOChrome } from '../lib/microfone'
 import { stamp } from '../lib/dates'
 
+function AmostraDeVoz({ blob }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    const url = URL.createObjectURL(blob)
+    setSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+  return <div style={{ marginTop: 12 }}>
+    <label htmlFor="amostra-microfone">Ouça sua gravação de teste</label>
+    <audio id="amostra-microfone" aria-label="Sua gravação de teste" controls preload="metadata"
+      src={src || undefined} style={{ display: 'block', width: '100%', marginTop: 4 }}/>
+  </div>
+}
+
+function TesteDeConexao() {
+  const [resultado, setResultado] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  async function testar() {
+    setOcupado(true)
+    setResultado('')
+    const inicio = performance.now()
+    try {
+      const resposta = await api.get('/api/health', { cache: 'no-store', timeoutMs: 12000 })
+      if (resposta?.status !== 'ok') throw Error('Resposta inesperada')
+      setResultado(`O servidor respondeu em ${Math.round(performance.now() - inicio)} ms nesta rede.`)
+    } catch {
+      setResultado('O servidor não respondeu nesta rede. Verifique o sinal e tente novamente.')
+    } finally { setOcupado(false) }
+  }
+  return <div style={{ marginTop: 12 }}>
+    <button type="button" className="btn btn-ghost btn-block" disabled={ocupado} onClick={testar}>
+      {ocupado ? 'Verificando conexão…' : 'Testar conexão com o servidor'}
+    </button>
+    <span className="small" role="status">{resultado}</span>
+  </div>
+}
+
 export default function Profile() {
   const { user, partner, balance, couple, vapidKey, pushEnabled, logout, refreshMe } = useStore()
   const [status, setStatus] = useState(null)
@@ -16,6 +53,7 @@ export default function Profile() {
   // Diagnóstico do microfone: null = nunca rodou, [] = rodando.
   const [audio, setAudio] = useState(null)
   const [testando, setTestando] = useState(false)
+  const [amostra, setAmostra] = useState(null)
   // Os detalhes do aparelho passaram a incluir o ESTADO GUARDADO da permissão,
   // que só se lê por Promise — então viraram estado em vez de chamada no render.
   const [detalhes, setDetalhes] = useState(null)
@@ -274,14 +312,10 @@ export default function Profile() {
       <div className="card">
         <p className="card-title">Áudio neste aparelho</p>
         <p className="muted small">
-          <strong>Liberar o microfone</strong> abre a pergunta do aparelho, a
-          mesma que apareceu para a câmera e para os avisos. Se ela não aparecer,
-          é porque já existe um "não" guardado — e aí o próprio botão diz onde
-          desfazer.
-          <br />
-          <strong>Testar o microfone</strong> grava dois segundos de verdade,
-          manda pro servidor conferir e diz em qual passo parou. Nada disso vai
-          pra conversa.
+          Toque em <strong>Testar o microfone</strong> e fale por dois segundos.
+          Você pode ouvir a gravação aqui. O servidor confere o arquivo de teste
+          e o descarta. Para verificar os dados móveis, desligue o Wi-Fi e toque
+          em <strong>Testar conexão com o servidor</strong>.
         </p>
         {/* O BOTÃO QUE FAZ A PERGUNTA APARECER.
             Ele existe separado do teste dos sete passos por pedido do dono —
@@ -370,8 +404,9 @@ export default function Profile() {
           onClick={async () => {
             setTestando(true)
             setAudio([])
+            setAmostra(null)
             try {
-              await diagnosticarAudio(setAudio)
+              await diagnosticarAudio(setAudio, setAmostra)
             } finally {
               setDetalhes(await ondeEstamos())
               setTestando(false)
@@ -381,6 +416,8 @@ export default function Profile() {
           <Icon name="chat" size={16} /> {testando ? 'Testando…' : 'Testar o microfone'}
         </button>
 
+        {amostra && <AmostraDeVoz blob={amostra} />}
+        <TesteDeConexao />
         {audio && audio.length > 0 && (
           <div style={{ marginTop: 10 }}>
             {audio.map((item, i) => (
@@ -405,7 +442,7 @@ export default function Profile() {
             {!testando && (
               <p className="muted tiny" style={{ marginTop: 6 }}>
                 {audio.every((x) => x.ok)
-                  ? 'Tudo passou — daqui o áudio do chat funciona.'
+                  ? 'Gravação e envio de teste concluídos.'
                   : 'Parou no passo marcado com ❌. É esse o motivo.'}
               </p>
             )}

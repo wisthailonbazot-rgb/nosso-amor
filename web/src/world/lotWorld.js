@@ -252,13 +252,22 @@ export function createLotWorld(canvas,{onFailure}) {
     // visits also stay inside the WebGL context quota on Safari.
     renderer.forceContextLoss()
   }
+  function updateCut(next) {
+    if(quarter!==next){
+      quarter=next
+      structure?.setViewQuarter(quarter)
+      refreshShadow=true
+    }
+    return quarter
+  }
   resume()
   return {
     setState,setOverview,setFollowing,floorAt,hitAt,reloadModels:models.retry,
     floorPoint:(x,y)=>view.pointOnFloor(x,y),
     pan:(a,b)=>{following=false;view.pan(a,b)},
     zoom:(factor,x,y)=>view.zoom(factor,x,y),
-    rotate:step=>{quarter=view.rotate(step);structure?.setViewQuarter(quarter);refreshShadow=true;return quarter},
+    rotate:step=>updateCut(view.rotate(step)),
+    orbit:(dx,dy)=>updateCut(view.orbit(dx,dy)),
     walls:high=>{walls=high;if(state)makeShell()},
     period:key=>{light.setPeriod(key);refreshShadow=true},
     pulse:(x,z)=>markers.pulse(x,z,clock),

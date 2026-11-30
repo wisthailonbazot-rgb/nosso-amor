@@ -27,6 +27,12 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     camera.position.copy(aim).addScaledVector(direction,38)
     camera.lookAt(aim);camera.updateProjectionMatrix();camera.updateMatrixWorld(true)
   }
+  function orbit(dx,dy){
+    const yaw=Math.atan2(direction.x,direction.z)-dx*.012
+    const pitch=clamp(Math.asin(direction.y)+dy*.008,.28,1.28)
+    direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+    cameraUpdate()
+  }
   function resize(){
     width=Math.max(1,canvas.clientWidth);height=Math.max(1,canvas.clientHeight)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,width<630?1.5:1.75))
@@ -81,13 +87,9 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
   }
   function pickPlace(x,y){
     const ray=cast(x,y)
-    let first=null,dist=Infinity
-    for(const entry of architecture.hits){
-      if(!ray.intersectBox(entry.box,hit))continue
-      const t=hit.distanceTo(ray.origin)
-      if(t<dist){dist=t;first=entry.place}
-    }
-    if(first)return first
+    const candidates=architecture.hits.filter(entry=>ray.intersectsBox(entry.box)).map(entry=>entry.mesh)
+    const surface=raycaster.intersectObjects(candidates,false)[0]
+    if(surface)return surface.object.userData.place
     const p=ray.intersectPlane(plane,hit)
     if(!p || p.x<0 || p.z<0 || p.x>=limits.x || p.z>=limits.z)return null
     const col=Math.floor(p.x),row=Math.floor(p.z)
@@ -197,7 +199,7 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     document.addEventListener('visibilitychange',resume);canvas.addEventListener('webglcontextlost',contextLost)
     resume()
   }catch(error){dispose();throw error}
-  return {setState,tap,pickPlace,focusPlace,keyboard,pan,floorPoint,setZoom,view,free(){following=false},dispose,
+  return {setState,tap,pickPlace,focusPlace,keyboard,orbit,pan,floorPoint,setZoom,view,free(){following=false},dispose,
     project(x,y,z){const p=new T.Vector3(x,y,z).project(camera);return {x:(p.x+1)*width/2,y:(1-p.y)*height/2}},
     get pose(){return actors.pose},get stats(){return renderer.info.render},get scene(){return scene}}
 }

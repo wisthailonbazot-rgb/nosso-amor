@@ -27,18 +27,20 @@ from __future__ import annotations
 
 import copy
 import random
+from typing import Literal
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import false, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from .. import cozinha as jogo
 from .. import economy, missions
-from ..clock import today, utcnow
+from ..clock import day_of, utcnow
 from ..db import get_db
-from ..models import MinigameMatch, User
+from ..models import MinigameMatch, User, WalletTransaction
 from ..realtime import publish
 from ..security import current_user, partner_of
 
@@ -49,6 +51,12 @@ router = APIRouter(prefix="/api/games", tags=["games"])
 # porque uma rodada leva 3 minutos de atenção inteira.
 PREMIO_COZINHA = 35
 PREMIO_REPETIDO = 8
+
+
+def _reservar_sqlite(db: Session) -> None:
+    if db.get_bind().dialect.name == "sqlite":
+        db.rollback()  # a autenticação já abriu um snapshot de leitura
+        db.execute(update(MinigameMatch).where(false()).values(status=MinigameMatch.status))
 
 
 def _partida_aberta(db: Session, user: User) -> MinigameMatch | None:
@@ -66,6 +74,7 @@ def _partida_aberta(db: Session, user: User) -> MinigameMatch | None:
             (MinigameMatch.player1_id == user.id) | (MinigameMatch.player2_id == user.id),
         )
         .order_by(MinigameMatch.id.desc())
+        .with_for_update()
         .first()
     )
 
@@ -109,6 +118,7 @@ def _resultado_pendente(db: Session, user: User) -> MinigameMatch | None:
             (MinigameMatch.player1_id == user.id) | (MinigameMatch.player2_id == user.id),
         )
         .order_by(MinigameMatch.id.desc())
+        .with_for_update()
         .first()
     )
     if ultima is None:
@@ -136,7 +146,6 @@ def _fechar_resultado(db: Session, user: User) -> None:
     estado[f"visto_{_lado(pendente, user.id)}"] = True
     pendente.state = estado
     flag_modified(pendente, "state")
-    db.commit()
 
 
 def _ler(partida: MinigameMatch) -> dict:
@@ -173,7 +182,8 @@ def _lado(partida: MinigameMatch, user_id: int) -> str:
 
 
 def _pega(db: Session, partida_id: int, user: User) -> MinigameMatch:
-    partida = db.get(MinigameMatch, partida_id)
+    _reservar_sqlite(db)
+    partida = db.get(MinigameMatch, partida_id, with_for_update=True)
     if partida is None or partida.game_type != "cozinha":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Essa partida não existe")
     if user.id not in (partida.player1_id, partida.player2_id):
@@ -188,9 +198,13 @@ def _fechar(partida: MinigameMatch, estado: dict, db: Session, user: User) -> in
     rodada não rendeu ponto nenhum).
     """
     if partida.status != "finished":
+        estado["premios"] = {}
         partida.status = "finished"
         partida.finished_at = utcnow()
         partida.player1_score = estado["pontos"]
+
+    if partida.finished_at is None:
+        partida.finished_at = utcnow()
 
     if estado["pontos"] <= 0:
         return 0
@@ -199,19 +213,36 @@ def _fechar(partida: MinigameMatch, estado: dict, db: Session, user: User) -> in
     # É essa diferença que faz a segunda rodada do dia pagar o consolo em vez de
     # nada — e o índice único é quem decide, não um `if`.
     ganho = 0
+    lado = _lado(partida, user.id)
+    chave_dia = f"cozinha:{user.id}:{day_of(partida.finished_at).isoformat()}"
+    chave_extra = f"cozinha-extra:{user.id}:{partida.id}"
+    if lado in estado.get("premios", {}):
+        return 0
+    if "premios" not in estado or estado.get("premios_legados"):
+        # O extrato antigo não anotava o id no prêmio cheio. Reconheça o
+        # crédito anterior ao reabrir um resultado gravado por aquela versão.
+        estado["premios_legados"] = True
+        extra = db.query(WalletTransaction).filter_by(dedupe_key=chave_extra).first()
+        cheio = db.query(WalletTransaction).filter_by(dedupe_key=chave_dia).filter(
+            WalletTransaction.created_at >= partida.finished_at
+        ).first()
+        if extra or cheio:
+            estado.setdefault("premios", {})[lado] = (extra or cheio).amount
+            return 0
     if economy.try_earn(
         db, user.id, PREMIO_COZINHA, "minigame",
         reference="cozinha", note="Cozinha do Amor — primeira rodada do dia",
-        dedupe_key=f"cozinha:{user.id}:{today().isoformat()}",
+        dedupe_key=chave_dia,
     ):
         ganho = PREMIO_COZINHA
     elif economy.try_earn(
         db, user.id, PREMIO_REPETIDO, "minigame",
         reference="cozinha", note="Cozinha do Amor — mais uma rodada",
-        dedupe_key=f"cozinha-extra:{user.id}:{partida.id}",
+        dedupe_key=chave_extra,
     ):
         ganho = PREMIO_REPETIDO
 
+    estado.setdefault("premios", {})[lado] = ganho
     if ganho:
         publish("wallet", {"balance": economy.balance(db, user.id)}, to_user=user.id)
         missions.record(db, "pet_game")
@@ -253,6 +284,7 @@ def _responder(partida: MinigameMatch, estado: dict, db: Session, user: User,
         db.commit()
     vista = jogo.vista(estado, _lado(partida, user.id), agora)
     vista["id"] = partida.id
+    vista["premio_recebido"] = estado.get("premios", {}).get(vista["meu_lado"], 0)
     vista["premio_ganho"] = ganho
     vista["premio_cheio"] = PREMIO_COZINHA
     parceiro = partner_of(db, user)
@@ -264,6 +296,7 @@ def _responder(partida: MinigameMatch, estado: dict, db: Session, user: User,
 
 class NovaIn(BaseModel):
     solo: bool = True
+    modo: Literal["tranquilo", "classico"] = "tranquilo"
 
 
 class AcaoIn(BaseModel):
@@ -276,6 +309,7 @@ class AcaoIn(BaseModel):
 def cozinha_atual(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     # PRIMEIRO o resultado que ainda nao foi lido, e so depois a rodada em
     # andamento. A ordem e o conserto — ver `_resultado_pendente`.
+    _reservar_sqlite(db)
     pendente = _resultado_pendente(db, user)
     if pendente is not None:
         return _responder(pendente, _ler(pendente), db, user, jogo.agora_ms())
@@ -310,6 +344,9 @@ def cozinha_nova(
     outro lado fazendo o mesmo. Mesma decisão da batalha naval.
     """
     # Comecar outra rodada e ter lido o resultado da anterior.
+    _reservar_sqlite(db)
+    # Uma linha fixa do casal existe inclusive antes da primeira partida.
+    db.query(User.id).order_by(User.id).with_for_update().first()
     _fechar_resultado(db, user)
     aberta = _partida_aberta(db, user)
     if aberta is not None:
@@ -318,7 +355,7 @@ def cozinha_nova(
     parceiro = partner_of(db, user)
     agora = jogo.agora_ms()
     estado = jogo.nova_partida(
-        nivel=1, solo=payload.solo, semente=random.randrange(1, 10**6), inicio_ms=agora
+        nivel=1, solo=payload.solo, semente=random.randrange(1, 10**6), inicio_ms=agora, modo=payload.modo
     )
     partida = MinigameMatch(
         game_type="cozinha",
@@ -332,10 +369,10 @@ def cozinha_nova(
         state=estado,
     )
     db.add(partida)
-    db.commit()
+    resposta = _responder(partida, estado, db, user, agora)
     if not payload.solo:
         _avisar(partida)
-    return _responder(partida, estado, db, user, agora)
+    return resposta
 
 
 @router.post("/cozinha/{partida_id}/acao")

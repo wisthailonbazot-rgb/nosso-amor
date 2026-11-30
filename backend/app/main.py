@@ -1,14 +1,18 @@
 import os
+from contextlib import ExitStack
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 
 from . import migrations, seed
+from .chat_audio_compat import compatible_audio, recover_audio_cache
 from .clock import utcnow
 from .config import CORS_ORIGINS, EXPOSE_DOCS, STORAGE_DIR
 from .db import Base, SessionLocal, engine, get_db
@@ -40,12 +44,10 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
+def _set_security_headers(headers, caminho, status_code):
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["X-Frame-Options"] = "DENY"
+    headers["Referrer-Policy"] = "no-referrer"
     # ------------------------------------------------ Permissions-Policy
     #
     # ESTE CABEÇALHO PROIBIA O MICROFONE DO PRÓPRIO APP. Foi a causa de "não
@@ -76,11 +78,11 @@ async def security_headers(request: Request, call_next):
     # pergunta ao dono do aparelho, que é a trava que importa), e ninguém mais —
     # nenhum iframe de terceiro herda nada. Câmera junto, pela mesma razão: é ela
     # que tira foto na hora no chat e no mural.
-    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(self), camera=(self)"
+    headers["Permissions-Policy"] = "geolocation=(), microphone=(self), camera=(self)"
     # o service worker so pode ser servido da raiz, senao nao controla o app inteiro
-    if request.url.path.endswith("sw.js"):
-        response.headers["Cache-Control"] = "no-cache"
-        response.headers["Service-Worker-Allowed"] = "/"
+    if caminho.endswith("sw.js"):
+        headers["Cache-Control"] = "no-cache"
+        headers["Service-Worker-Allowed"] = "/"
 
     # ------------------------------------------------------------ cache
     #
@@ -100,17 +102,38 @@ async def security_headers(request: Request, call_next):
     #
     # Como o nome do arquivo de /assets muda quando o conteudo muda, guardar ele
     # pra sempre e seguro: versao nova e outro nome, nunca o mesmo.
-    caminho = request.url.path
     if caminho.startswith("/assets/"):
-        response.headers["Cache-Control"] = (
-            "public, max-age=31536000, immutable" if response.status_code < 400 else "no-store"
+        headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if status_code < 400 else "no-store"
         )
-    elif caminho.startswith("/api") or caminho.startswith("/media"):
+    elif caminho.startswith("/media/"):
+        headers["Cache-Control"] = "private, no-store"
+    elif caminho.startswith("/api"):
         pass  # a API ja decide sozinha; midia tem token na URL
     elif not caminho.endswith("sw.js"):
         # o resto e a casca do app (index.html, manifesto, icones)
-        response.headers["Cache-Control"] = "no-cache, must-revalidate"
-    return response
+        headers["Cache-Control"] = "no-cache, must-revalidate"
+
+
+class SecurityHeaders:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        # Só intercepta os cabeçalhos. O envio de cada bloco de mídia, até o
+        # último byte do Range, continua dentro do tempo de vida da requisição.
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                _set_security_headers(MutableHeaders(scope=message), scope["path"], message["status"])
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeaders)
 
 
 for module in (auth_router, push_routes, wallet, tasks, shop, avatar, cycle, chat, couple, pet, house, games, cozinha):
@@ -129,6 +152,7 @@ def startup() -> None:
         print(f"[migracao] ajustes aplicados: {', '.join(applied)}")
 
     os.makedirs(STORAGE_DIR, exist_ok=True)
+    recover_audio_cache(STORAGE_DIR)
 
     db = SessionLocal()
     try:
@@ -183,18 +207,29 @@ async def websocket_endpoint(ws: WebSocket, token: str = "") -> None:
 
 
 # ------------------------------------------------------------------ midia
+def _media_resources():
+    with ExitStack() as resources:
+        yield resources
+
+
 @app.get("/media/{name}")
-def media(name: str, token: str = "", db: Session = Depends(get_db)):
+def media(name: str, token: str = "", db: Session = Depends(get_db), compat: str = "",
+          resources: ExitStack = Depends(_media_resources, scope="request")):
     """Foto do chat e do mural.
 
     Exige token de midia na URL porque <img src> nao manda header. O token de midia
     nao abre a API — ver `security.create_media_token`.
     """
     user_from_token(db, token or None, expected_type="media")
-    candidate = os.path.normpath(os.path.join(STORAGE_DIR, name))
-    # normpath + prefixo: impede que "../../etc/passwd" saia da pasta de midia
-    if not candidate.startswith(STORAGE_DIR) or not os.path.isfile(candidate):
+    if name.startswith(".") or any(c in name for c in ("/", "\\", ":")):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo nao encontrado")
+    candidate = Path(STORAGE_DIR) / name
+    if candidate.is_symlink() or not candidate.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo nao encontrado")
+    if compat == "aac":
+        db.close()  # A conversão pode aguardar a vez, sem ocupar uma conexão SQL.
+        cached = resources.enter_context(compatible_audio(candidate))
+        return FileResponse(cached, media_type="audio/mp4")
     return FileResponse(candidate, media_type=_tipo_do_arquivo(candidate))
 
 
@@ -253,7 +288,7 @@ if os.path.isdir(STATIC_DIR):
         # nao consegue, e quebra numa tela branca com erro que nao diz nada. Ja
         # aconteceu aqui: o servidor estava com o codigo velho e a tela inicial
         # morreu com "Cannot read properties of undefined".
-        if full_path.startswith("api/") or full_path == "api":
+        if full_path.startswith(("api/", "media/")) or full_path == "api":
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"Rota não existe: /{full_path}")
 
         candidate = os.path.normpath(os.path.join(STATIC_DIR, full_path))

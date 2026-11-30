@@ -5,6 +5,8 @@ import Icon from '../components/Icon'
 import { pararMusica, prepararEfeitos, tocarMusica } from '../jogoAudio'
 import { desenharCozinha, estacaoNoPonto, medidas, pontoDaEstacao, pontosDosRotulos } from '../render/cozinha'
 import { Painter } from '../render/pixel'
+import KitchenStage from '../world/KitchenStage'
+import './GameCozinha.css'
 import { subscribe } from '../store'
 
 /**
@@ -69,7 +71,7 @@ export default function GameCozinha({ telaCheia = false }) {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState(null)
-  const [premio, setPremio] = useState(0)
+  const [modo, setModo] = useState('tranquilo')
   // Os nomes e a dica ficam no aparelho: quem aprendeu desliga uma vez e não
   // precisa desligar de novo a cada rodada.
   const [rotulos, setRotulos] = useState(() => {
@@ -78,17 +80,14 @@ export default function GameCozinha({ telaCheia = false }) {
   const [ajuda, setAjuda] = useState(() => {
     try { return localStorage.getItem('casal:cozinha-ajuda') !== '0' } catch { return true }
   })
-  // Abre sozinho na PRIMEIRA vez, e nunca mais. Um jogo que precisa de
-  // explicação e esconde a explicação atrás de um botão não explicou nada — e
-  // foi exatamente isso que aconteceu na primeira versão.
-  const [comoJogar, setComoJogar] = useState(() => {
-    try { return localStorage.getItem('casal:cozinha-visto') !== '1' } catch { return false }
-  })
+  const [comoJogar, setComoJogar] = useState(false)
 
   // A vista fica TAMBÉM numa gaveta porque o laço de animação roda fora do
   // React: um valor capturado por closure congelaria no primeiro quadro.
   const atual = useRef(null)
   const ocupado = useRef(false)
+  const leitura = useRef(0)
+  const tentarDeNovo = useRef(null)
   const anunciado = useRef(new Set())
 
   /**
@@ -99,29 +98,27 @@ export default function GameCozinha({ telaCheia = false }) {
   const agoraServidor = useCallback(() => Date.now() + desvio.current, [])
 
   const aplicar = useCallback((nova) => {
+    const anterior = atual.current
+    if (nova && anterior?.id === nova.id && anterior.agora_ms > nova.agora_ms) return
+    leitura.current++
+    clearTimeout(tentarDeNovo.current)
     if (nova) desvio.current = nova.agora_ms - Date.now()
     atual.current = nova
     setVista(nova)
-    if (nova?.premio_ganho) setPremio(nova.premio_ganho)
   }, [])
 
-  const buscar = useCallback(async () => {
+  const buscar = useCallback(async function ler() {
+    const pedido = ++leitura.current
+    clearTimeout(tentarDeNovo.current)
     try {
       const r = await api.get('/api/games/cozinha')
+      if (pedido !== leitura.current) return
       aplicar(r.partida)
       setErro('')
     } catch {
-      // LER que falha não vira erro na tela, e isso é decisão, não desleixo.
-      //
-      // Esta busca se repete sozinha: ela é agendada pro próximo prazo e
-      // disparada de novo a cada evento de tempo real. Um soluço de rede (ou um
-      // `database is locked` do SQLite da bancada) some na tentativa seguinte —
-      // mas o aviso vermelho ficava na tela pra sempre, no meio de uma partida,
-      // como se algo estivesse quebrado. Ficava a CICATRIZ de um problema que
-      // já tinha passado.
-      //
-      // Se as buscas pararem de vez, isso aparece de um jeito muito mais claro:
-      // o jogo congela. Não é um caso que precise de aviso próprio.
+      if (pedido !== leitura.current) return
+      setErro('Conexão interrompida. Retomando a cozinha…')
+      tentarDeNovo.current = setTimeout(ler, 2000)
     } finally {
       setCarregando(false)
     }
@@ -132,7 +129,12 @@ export default function GameCozinha({ telaCheia = false }) {
     buscar()
     const off = subscribe('game', (d) => { if (d?.jogo === 'cozinha') buscar() })
     const offVolta = subscribe('resumed', () => buscar())
-    return () => { off(); offVolta() }
+    return () => {
+      off()
+      offVolta()
+      leitura.current++
+      clearTimeout(tentarDeNovo.current)
+    }
   }, [buscar])
 
   // ------------------------------------------------------- a busca AGENDADA
@@ -146,19 +148,12 @@ export default function GameCozinha({ telaCheia = false }) {
   // na tela enquanto o servidor ja a considera perdida.
   useEffect(() => {
     if (!vista || vista.acabou) return
-    const prazos = []
-    for (const e of vista.estacoes) if (e.fim_ms != null) prazos.push(e.fim_ms)
-    for (const p of vista.pedidos) prazos.push(p.vence_ms)
+    const prazos = [vista.proximo_evento_ms, vista.fim_ms]
     for (const c of Object.values(vista.cozinheiros)) {
-      if (c.chega_ms != null) prazos.push(c.chega_ms)
-      if (c.ocupado_ate_ms != null) prazos.push(c.ocupado_ate_ms)
+      if (c.chega_ms > vista.agora_ms) prazos.push(c.chega_ms)
+      if (c.ocupado_ate_ms) prazos.push(c.ocupado_ate_ms)
     }
-    prazos.push(vista.fim_ms)
-    const proximo = Math.min(...prazos.filter((v) => v > agoraServidor()))
-    if (!Number.isFinite(proximo)) return
-    // Uma folga de 120 ms: pedir no milissegundo exato faz a resposta chegar
-    // ANTES de o servidor considerar o prazo vencido (a viagem de ida é curta),
-    // e aí a tela ficaria pedindo em laço sem nada mudar.
+    const proximo = Math.min(...prazos.filter(v => v != null))
     const espera = Math.max(120, proximo - agoraServidor() + 120)
     const timer = setTimeout(buscar, espera)
     return () => clearTimeout(timer)
@@ -228,32 +223,22 @@ export default function GameCozinha({ telaCheia = false }) {
   function tocar(x, y) {
     const v = atual.current
     if (!v || v.acabou) return
-    const m = medidas(v.largura, v.altura)
-
-    // Não existe mais "escolher o cozinheiro": sozinho há UM, e a dois cada um
-    // manda no seu. Era uma escolha que só existia pra contornar dois bonecos na
-    // mão de uma pessoa — e essa ideia caiu (ver `cozinha.py`).
     const estacao = estacaoNoPonto(v, x, y)
-    if (!estacao) return
-    // Se a DICA está apontando justamente esta estação, obedece o cozinheiro que
-    // ela indicou. Isso não é enfeite: a dica sabe QUEM precisa agir, e a escolha
-    // automática não. Ela prefere quem está carregando algo — então "pegue o
-    // tomate picado" era atendido por quem segurava o PRATO, e chegar com um
-    // prato não pega: MONTA. O tomate ia parar num macarrão que quer ele cozido,
-    // e o prato virava lixo. Medido, e agora impossível.
-    const dica = v.dica
-    const usarDaDica = dica && dica.estacao === estacao.id && dica.lado && !dica.esperar
-    // "auto" = o SERVIDOR escolhe quem atende. A tela não tem como escolher
-    // certo: pra isso seria preciso saber o que cada gesto faz, e isso é regra
-    // do jogo — que mora num lugar só, de propósito. Ver `mandar_auto`.
-    const lado = usarDaDica ? dica.lado : (v.solo ? 'auto' : v.meu_lado)
-    mandar(lado, estacao.id)
+    if (estacao) tocarEstacao(estacao.id)
   }
 
-  async function comecar(solo) {
-    setErro(''); setCarregando(true); setPremio(0); setAviso(null)
+  function tocarEstacao(id) {
+    const v = atual.current
+    if (!v || v.acabou) return
+    const dica = v.dica
+    const ladoSolo = dica?.estacao === id && !dica.esperar ? dica.lado : null
+    mandar(v.solo ? (ladoSolo || 'auto') : v.meu_lado, id)
+  }
+
+  async function comecar(solo, ritmo = modo) {
+    setErro(''); setCarregando(true); setAviso(null)
     try {
-      const r = await api.post('/api/games/cozinha/nova', { solo })
+      const r = await api.post('/api/games/cozinha/nova', { solo, modo: ritmo })
       aplicar(r.partida)
     } catch (e) { setErro(e.message) }
     setCarregando(false)
@@ -268,10 +253,10 @@ export default function GameCozinha({ telaCheia = false }) {
 
   /** "Ja li." Quem tira o resultado da tela e o jogador, e nao o servidor. */
   async function fechar() {
-    setPremio(0)
     try {
       await api.post(`/api/games/cozinha/${vista.id}/visto`)
       aplicar(null)
+      await buscar()
     } catch (e) { setErro(e.message) }
   }
 
@@ -280,24 +265,27 @@ export default function GameCozinha({ telaCheia = false }) {
   // ------------------------------------------------------------ sem partida
   if (!vista) {
     return (
-      <div className="card center">
-        <Icon name="game" size={42} />
-        <h2>Cozinha do Amor</h2>
-        <p className="muted small">
-          Os pedidos chegam sozinhos e cada um tem seu tempo. Piquem, cozinhem,
-          montem o prato e entreguem antes do relógio. A panela esquecida queima,
-          e os pratos acabam — aí alguém precisa largar tudo e ir lavar.
-        </p>
-        <p className="muted small">
-          <strong>Toque numa estação</strong> e o cozinheiro vai até lá e faz o
-          que der: pegar, largar, picar, montar ou entregar. Uma coisa por vez
-          na mão — é por isso que a bancada do meio existe.
-        </p>
+      <div className="card cozinha-inicio">
+        <h2>Abra a cozinha</h2>
+        <img className="cozinha-miniatura" src="/cenarios/cozinha-bistro.webp"
+          alt="O bistrô da Cozinha do Amor" />
+        <fieldset className="cozinha-ritmo">
+          <legend>Ritmo do expediente</legend>
+          {[['tranquilo', 'Tranquilo'], ['classico', 'Clássico']].map(([valor, nome]) => (
+            <label key={valor}>
+              <input type="radio" name="ritmo-cozinha" checked={modo === valor} onChange={() => setModo(valor)} />
+              {nome}
+            </label>
+          ))}
+        </fieldset>
+        <p>{modo === 'tranquilo'
+          ? 'Prepare quatro receitas em seis minutos, uma por vez. Comece pela salada. A comida espera na panela e cada entrega abre a próxima comanda.'
+          : 'Em três minutos, concilie até três comandas. Entregar cedo dá mais pontos e a comida esquecida no fogão queima.'}</p>
         <button className="btn btn-primary btn-block" onClick={() => comecar(true)}>
-          <Icon name="game" size={17} /> Sozinho (os dois cozinheiros são seus)
+          <Icon name="game" size={17} /> Jogar sozinho
         </button>
         <button className="btn btn-ghost btn-block" onClick={() => comecar(false)}>
-          <Icon name="heart" size={16} /> A dois, cada um no seu celular
+          <Icon name="heart" size={16} /> Cozinhar a dois
         </button>
         {erro && <p className="notice error">{erro}</p>}
       </div>
@@ -306,10 +294,11 @@ export default function GameCozinha({ telaCheia = false }) {
 
   // -------------------------------------------------------------- acabou
   if (vista.acabou) {
-    const bom = vista.pontos >= 300
+    const premio = vista.premio_recebido ?? vista.premio_ganho
+    const bom = vista.meta_entregas ? vista.entregues >= vista.meta_entregas : vista.pontos >= 300
     return (
       <div className={`cozinha-fim ${bom ? 'bom' : ''}`}>
-        <div className="cozinha-fim-titulo">{bom ? 'Que rodada!' : 'Fim do expediente'}</div>
+        <div className="cozinha-fim-titulo">{bom ? 'Expediente completo!' : 'Fim do expediente'}</div>
         <div className="cozinha-fim-pontos">{vista.pontos}</div>
         <div className="muted small">pontos</div>
         <div className="cozinha-fim-placar">
@@ -324,11 +313,11 @@ export default function GameCozinha({ telaCheia = false }) {
           </div>
         ) : (
           <p className="muted small naval-fim-nota">
-            Rodada sem ponto não rende Coração — mas a próxima rende.
+            Entregue um pedido para ganhar Corações.
           </p>
         )}
         <div className="naval-fim-botoes">
-          <button className="btn btn-primary btn-block" onClick={() => comecar(vista.solo)}>
+          <button className="btn btn-primary btn-block" onClick={() => comecar(vista.solo, vista.modo)}>
             <Icon name="game" size={17} /> De novo
           </button>
           <button className="btn btn-ghost btn-block" onClick={fechar}>
@@ -341,11 +330,24 @@ export default function GameCozinha({ telaCheia = false }) {
   }
 
   // -------------------------------------------------------------- jogando
-  const resta = Math.max(0, vista.fim_ms - agoraServidor())
+  const dica = vista.dica
+  const parceiroAge = !vista.solo && dica?.lado && dica.lado !== vista.meu_lado
+  const chef = vista.cozinheiros[dica?.lado || vista.meu_lado]
+  const andando = chef?.chega_ms > vista.agora_ms
+  const esperar = !dica || dica.esperar || dica.estacao == null || parceiroAge || andando
+  const proximo = parceiroAge ? `Vez de ${vista.parceiro?.name || 'quem joga com você'} · ${dica.texto}`
+    : andando ? 'Chegando à estação…' : dica?.texto || 'A próxima comanda está chegando…'
+  const meuChef = vista.cozinheiros[vista.meu_lado]
+  const mao = meuChef.mao_ms > vista.agora_ms ? meuChef.mao_antes : meuChef.mao
+  const naMao = mao?.ing === 'prato'
+    ? (mao.montado.length ? 'prato com ' + mao.montado.map(i => vista.ingredientes[i.ing].nome).join(' e ') : 'prato vazio')
+    : vista.ingredientes[mao?.ing]?.nome
+  const tranquilo = vista.modo === 'tranquilo'
   return (
     <div className={`cozinha ${telaCheia ? 'cheia' : ''}`}>
       <div className="cozinha-hud">
-        <span className="cozinha-relogio">{Math.ceil(resta / 1000)}s</span>
+        <Relogio fim={vista.fim_ms} agora={agoraServidor} />
+        <span>{tranquilo ? `${vista.entregues}/${vista.meta_entregas} entregues` : 'Clássico'}</span>
         <span className="cozinha-pontos">{vista.pontos} pts</span>
         <span className="muted small">
           {vista.solo ? 'sozinho' : (vista.parceiro?.name ? `com ${vista.parceiro.name}` : 'a dois')}
@@ -355,16 +357,20 @@ export default function GameCozinha({ telaCheia = false }) {
       {/* A DICA. Ela responde "e agora?", que foi exatamente o que faltou na
           primeira versão. Vem calculada do servidor, porque saber o próximo
           passo exige conhecer as receitas — regra do jogo, um dono só. */}
-      {ajuda && vista.dica && (
-        <p className={`cozinha-dica ${vista.dica.urgente ? 'urgente' : ''} ${vista.dica.esperar ? 'esperando' : ''}`}>
-          <strong>{vista.dica.esperar ? 'Aguarde' : 'Agora'}</strong>
-          {vista.dica.texto}
-        </p>
+      {ajuda && (
+        <div className="cozinha-guia">
+          <span>{esperar ? 'Aguarde' : 'Próximo passo'}</span>
+          <button type="button" disabled={esperar} onClick={() => tocarEstacao(dica.estacao)}>
+            {proximo}
+          </button>
+        </div>
       )}
-      {aviso && <p className={`notice ${aviso.tipo} cozinha-aviso`}>{aviso.texto}</p>}
+      {aviso && <p role="status" className={`notice ${aviso.tipo} cozinha-aviso`}>{aviso.texto}</p>}
 
-      <Palco vista={vista} atual={atual} agoraServidor={agoraServidor} aoTocar={tocar}
-             rotulos={rotulos} ajuda={ajuda} telaCheia={telaCheia} />
+      <KitchenStage vista={vista} agoraServidor={agoraServidor} aoEstacao={tocarEstacao}
+        rotulos={rotulos} ajuda={ajuda} telaCheia={telaCheia}
+        fallback={<Palco vista={vista} atual={atual} agoraServidor={agoraServidor} aoTocar={tocar}
+          rotulos={rotulos} ajuda={ajuda} telaCheia={telaCheia} />} />
 
       {/* As comandas ficam ABAIXO do palco, e isso e economia de tela.
           O dono: "a tela do jogo usa apenas a parte de cima e desperdica a tela
@@ -372,6 +378,7 @@ export default function GameCozinha({ telaCheia = false }) {
           navegacao. Com as comandas ali, o jogo sobe ~90 px e o vazio quase
           some — e elas continuam a um olhar de distancia, como o trilho de
           pedidos de uma cozinha de verdade. */}
+      <div className="cozinha-mao">Na sua mão · <strong>{naMao || 'livre'}</strong></div>
       <FilaDePedidos vista={vista} agora={agoraServidor} />
 
       <div className="cozinha-ajustes">
@@ -393,10 +400,7 @@ export default function GameCozinha({ telaCheia = false }) {
       {comoJogar && (
         <ComoJogar
           vista={vista}
-          aoFechar={() => {
-            setComoJogar(false)
-            try { localStorage.setItem('casal:cozinha-visto', '1') } catch { /* aba privada */ }
-          }}
+          aoFechar={() => setComoJogar(false)}
         />
       )}
       {erro && <p className="notice error">{erro}</p>}
@@ -404,17 +408,14 @@ export default function GameCozinha({ telaCheia = false }) {
   )
 }
 
-/** Onde o cozinheiro está DESENHADO, em pixel — pra saber se o dedo caiu nele. */
-function projetarCozinheiro(c, m, agora) {
-  const dur = c.chega_ms - c.saiu_ms
-  const f = dur > 0 && agora < c.chega_ms ? Math.max(0, (agora - c.saiu_ms) / dur) : 1
-  const col = c.de_col + (c.col - c.de_col) * f
-  const row = c.de_row + (c.row - c.de_row) * f
-  const TWl = 96, THl = 48, TZl = 48
-  return [
-    m.origin.x + (col + 0.5 - (row + 0.5)) * (TWl / 2),
-    m.origin.y + (col + 0.5 + row + 0.5) * (THl / 2) - 0.8 * TZl,
-  ]
+function Relogio({ fim, agora }) {
+  const [, tique] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tique(t => t + 1), 500)
+    return () => clearInterval(timer)
+  }, [])
+  const segundos = Math.max(0, Math.ceil((fim - agora()) / 1000))
+  return <span className="cozinha-relogio">{Math.floor(segundos / 60)}:{String(segundos % 60).padStart(2, '0')}</span>
 }
 
 /**
@@ -441,7 +442,7 @@ function FilaDePedidos({ vista, agora }) {
         const total = p.vence_ms - p.nasce_ms
         const sobra = Math.max(0, Math.min(1, (p.vence_ms - t) / total))
         return (
-          <div key={p.id} className={`cozinha-pedido ${sobra < 0.25 ? 'apertado' : ''}`}>
+          <div key={p.id} className={`cozinha-pedido ${vista.modo !== 'tranquilo' && sobra < 0.25 ? 'apertado' : ''}`}>
             <strong>{receita?.nome}</strong>
             {/* A RECEITA ESCRITA, e não só as bolinhas coloridas.
                 O dono pediu: "nas comandas coloque o nome ao invés só da cor,
@@ -462,9 +463,9 @@ function FilaDePedidos({ vista, agora }) {
                 </li>
               ))}
             </ul>
-            <div className="cozinha-pedido-barra">
+            {vista.modo !== 'tranquilo' && <div className="cozinha-pedido-barra">
               <span style={{ width: `${sobra * 100}%` }} />
-            </div>
+            </div>}
           </div>
         )
       })}
@@ -653,7 +654,7 @@ function Palco({ vista, atual, agoraServidor, aoTocar, rotulos, ajuda, telaCheia
 function ComoJogar({ vista, aoFechar }) {
   const passos = [
     ['Pegue', 'Toque numa despensa (as altas, no fundo) e o cozinheiro busca o ingrediente. Ele carrega uma coisa por vez.'],
-    ['Prepare', 'Leve à tábua pra picar, ou ao fogão pra cozinhar. Cozinhar não prende o cozinheiro — e é por isso que dá pra esquecer a comida e queimar.'],
+    ['Prepare', vista.modo === 'tranquilo' ? 'Pique na tábua e cozinhe no fogão. Quando a comida ficar pronta, ela pode esperar na panela.' : 'Pique na tábua ou cozinhe no fogão. Retire a comida pronta antes que queime.'],
     ['Monte', 'Pegue um prato na estante e junte os ingredientes prontos. Tanto faz levar o prato até a comida ou a comida até o prato.'],
     ['Entregue', 'Leve o prato montado até o balcão de entrega, o do vão e da sineta, antes do tempo do pedido acabar.'],
     ['Lave', 'Os pratos são poucos. Depois de entregar eles voltam sujos pra pia, e alguém precisa largar tudo e ir lavar.'],
@@ -694,8 +695,7 @@ function ComoJogar({ vista, aoFechar }) {
       </div>
 
       <p className="muted small">
-        Se travar, deixe a <strong>dica</strong> ligada: ela diz o que fazer agora
-        e acende a estação certa. Quando não precisar mais, é só desligar.
+        O botão <strong>Próximo passo</strong> manda seu cozinheiro à estação indicada. Você também pode tocar diretamente na cozinha.
       </p>
       <button className="btn btn-primary btn-block" onClick={aoFechar}>Entendi</button>
     </div>

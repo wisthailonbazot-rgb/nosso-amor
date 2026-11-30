@@ -9,6 +9,36 @@ export function makeStageCamera(camera,actor,model,height) {
   const initialScale=model.root.children[0]?.scale.y || 1
   let lastRig,left,right,head,angle=0,blend=0
 
+  let orbitYaw=0,pitchOffset=0
+  const offset=new Vector3(),orbitAim=new Vector3()
+  function orbit(dx,dy) {
+    orbitYaw=(orbitYaw-dx*.012)%(2*Math.PI)
+    pitchOffset=MathUtils.clamp(pitchOffset+dy*.008,-.18,.48)
+  }
+  function pointCamera(at,playing) {
+    orbitAim.copy(at)
+    if(!playing && (orbitYaw || pitchOffset)){
+      offset.subVectors(camera.position,at)
+      const distance=offset.length()
+      const yaw=Math.atan2(offset.x,offset.z)+orbitYaw
+      // Rotate the wide lens and its look-at point around the animal together.
+      // This preserves the pet's screen position even after a call to the edge.
+      const dx=(at.x-actor.position.x)*(1-blend),dz=(at.z-actor.position.z)*(1-blend)
+      orbitAim.x+=dx*(Math.cos(orbitYaw)-1)+dz*Math.sin(orbitYaw)
+      orbitAim.z+=dz*(Math.cos(orbitYaw)-1)-dx*Math.sin(orbitYaw)
+      // Behind the animal the torso and tail sit between the lens and the eyes.
+      // Ease the close view back over the shoulders as they enter the foreground.
+      const rear=blend*MathUtils.smoothstep(-Math.cos(yaw-actor.rotation.y),0,1)
+      orbitAim.x+=(actor.position.x-orbitAim.x)*rear*.55
+      orbitAim.z+=(actor.position.z-orbitAim.z)*rear*.55
+      const pitch=MathUtils.clamp(Math.asin(offset.y/distance)+pitchOffset+rear*.34,.06,1.12)
+      camera.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+        .multiplyScalar(distance*(1+rear*.58)).add(orbitAim)
+    }
+    camera.lookAt(orbitAim)
+    camera.updateMatrixWorld()
+  }
+
   function layout(aspect,playing) {
     camera.aspect=aspect
     wide.z=MathUtils.clamp(4.3+Math.max(0,1.1-aspect)*1.35,4.3,5.45)+(playing?1.07:0)
@@ -17,11 +47,10 @@ export function makeStageCamera(camera,actor,model,height) {
     camera.updateProjectionMatrix()
     if(!blend) {
       camera.position.copy(wide)
-      camera.lookAt(wideAim)
-      camera.updateMatrixWorld()
+      pointCamera(wideAim,playing)
     }
   }
-  function track(close,reduced,dt,species) {
+  function track(close,reduced,dt,species,playing=false) {
     const space=(wide.z-actor.position.z)*halfFov*camera.aspect
     const margin=Math.max(0.09,space-0.90)
     const x=Math.sign(actor.position.x)*Math.max(0,Math.abs(actor.position.x)-margin)
@@ -31,7 +60,7 @@ export function makeStageCamera(camera,actor,model,height) {
     blend=reduced?Number(close):MathUtils.clamp(blend+(close?1:-1)*dt/0.66,0,1)
     if(blend===0) {
       camera.position.copy(wide)
-      if(!wasWide) camera.lookAt(wideAim)
+      pointCamera(wideAim,playing)
       return false
     }
 
@@ -79,8 +108,8 @@ export function makeStageCamera(camera,actor,model,height) {
       camera.position.set(portraitAim.x+Math.sin(heading)*radius,
         MathUtils.lerp(wide.y,portrait.y,t),portraitAim.z+Math.cos(heading)*radius)
     }
-    camera.lookAt(aim.lerpVectors(wideAim,portraitAim,t))
+    pointCamera(aim.lerpVectors(wideAim,portraitAim,t),playing)
     return blend<1
   }
-  return {wide,layout,track}
+  return {wide,layout,track,orbit}
 }

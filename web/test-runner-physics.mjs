@@ -62,8 +62,40 @@ test('altura separa pedra, petisco e osso; o galho exige abaixar, e cada captura
   assert.deepEqual(cross('pedra', { y: -31, noAr: true }), [3, 0])
   assert.deepEqual(cross('galho', { y: -31, noAr: true }), [2, 0])
   assert.deepEqual(cross('galho', { abaixado: 15 }), [3, 0])
+  assert.deepEqual(cross('abelha', { abaixado: 15 }), [3, 0])
+  assert.deepEqual(cross('abelha', { y: -31, noAr: true }), [2, 0])
   assert.deepEqual(cross('petisco', {}), [3, 1])
   assert.deepEqual(cross('petisco', { y: -31, noAr: true }), [3, 0])
   assert.deepEqual(cross('ossinho', {}), [3, 0])
   assert.deepEqual(cross('ossinho', { y: -31, noAr: true }), [3, 1])
+})
+
+test('janela de salto cobre toda a travessia e distingue pedra de tronco', () => {
+  function janela(tipo, pontos) {
+    let acertos = 0
+    for (let inicio = 0; inicio < 90; inicio++) {
+      const j = { ...fresh(), pontos, coisas: [{ tipo, x: PET_X + 100 }] }
+      for (let t = 0; t < 90; t++) {
+        if (t === inicio) {
+          j.vy = IMPULSO
+          j.noAr = true
+        }
+        tick(j)
+      }
+      if (j.vidas === 3) acertos++
+    }
+    return acertos
+  }
+  for (const pontos of [0, 3, 20, 39]) {
+    const pedra = janela('pedra', pontos), tronco = janela('tronco', pontos)
+    assert.ok(pedra >= 15 && tronco >= 10 && pedra > tronco, JSON.stringify({ pontos, pedra, tronco }))
+  }
+})
+
+test('o último petisco encerra a simulação no teto mesmo com vários ticks pendentes', () => {
+  const j = { ...fresh(), pontos: 39, coisas: [{ tipo: 'petisco', x: PET_X + 4 }] }
+  advanceRunner(j, 250, tick)
+  assert.equal(j.pontos, 40)
+  assert.equal(j.rodando, false)
+  assert.equal(j.distancia, 4.2)
 })

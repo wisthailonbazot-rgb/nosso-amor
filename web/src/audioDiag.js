@@ -41,7 +41,7 @@ const passo = (ok, label, detalhe = '', passos = []) => ({ ok, label, detalhe, p
  * `aoAndar` recebe a lista parcial a cada passo, pra tela ir preenchendo em vez
  * de ficar parada — gravar leva 2 segundos e tela parada parece travada.
  */
-export async function diagnosticarAudio(aoAndar = () => {}) {
+export async function diagnosticarAudio(aoAndar = () => {}, aoGravar = () => {}) {
   const linhas = []
   const anda = (p) => {
     linhas.push(p)
@@ -133,6 +133,8 @@ export async function diagnosticarAudio(aoAndar = () => {}) {
     'Gravar 2 segundos',
     blob.size > 0 ? `${(blob.size / 1024).toFixed(1)} KB` : 'saiu VAZIO — o navegador não entregou os dados'
   ))) return linhas
+
+  aoGravar(blob)
 
   // 7. o servidor aceita?
   //

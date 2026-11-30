@@ -70,12 +70,23 @@ function cityFreeRoute(pet,from,to) {
     else delete globalThis.localStorage
   }
   let arrived=false
-  actors.setState({pet,onEnter:()=>{arrived=true}})
-  assert.ok(actors.go(CITY_PLACES.find(place=>place.code===to)))
-  return {root:actors.root.getObjectByName('Pet '+pet.species),dispose:actors.dispose,step(t){
-    if(arrived)return null
-    return actors.update(dt,t,Math.round(t*1000),false).moving?'andar':'parado'
-  }}
+  const target=CITY_PLACES.find(place=>place.code===to)
+  actors.setState({pet,onEnter:place=>{
+    assert.equal(place.code,to)
+    assert.deepEqual([actors.pose.x,actors.pose.z],target.door.map(n=>n+.5))
+    arrived=true
+  }})
+  assert.ok(actors.go(target))
+  const avatar=actors.root.getObjectByName('Avatar')
+  return {
+    root:actors.root.getObjectByName('Pet '+pet.species),
+    heading:()=>avatar.rotation.y,
+    dispose:actors.dispose,
+    step(t){
+      if(arrived)return null
+      return actors.update(dt,t,Math.round(t*1000),false).moving?'andar':'parado'
+    },
+  }
 }
 
 function compareRoute(route,pet) {
@@ -95,8 +106,10 @@ function compareRoute(route,pet) {
       baseline.update(pet,action,time,dt,false)
       const points=sample.map(read=>read())
       const threshold=.0065*root.scale.y
+      // Use the same corner frames even when the pet turns to follow its own path.
+      const heading=scene.heading?scene.heading():root.rotation.y
       if(frame>10 && action==='andar' && previousAction==='andar'){
-        const delta=root.rotation.y-previousYaw
+        const delta=heading-previousYaw
         const turnRate=Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))/dt
         const segment=turnRate>.35?'esquina':'reta'
         for(const [mode,feet] of points.entries()){
@@ -113,7 +126,7 @@ function compareRoute(route,pet) {
           }
         }
       }
-      previous=points;previousY=root.position.y;previousYaw=root.rotation.y;previousAction=action
+      previous=points;previousY=root.position.y;previousYaw=heading;previousAction=action
     }
     assert.fail('O pet não terminou o percurso em 20 segundos.')
   } finally {baseline.dispose();scene.dispose()}
@@ -133,6 +146,10 @@ for(const [scene,route] of [['lote',lotRoute],['cidade (passeio)',cityRoute],
         assert.ok(after.frames>=8 && after.contacts>=8 && after.airborne<after.frames/2)
         assert.ok(after.maxGap<.035)
         assert.ok(newMean<oldMean*(scene.includes('livre')?.95:.8))
+        if(scene==='cidade (volta livre)'){
+          assert.ok(newMean<(segment==='esquina'?.8:.25),'escorregamento em '+segment+': '+newMean)
+          assert.ok(after.contacts>=after.frames*.6 && after.airborne<=after.frames*.1,'apoio em '+segment)
+        }
       }
     })
   }
@@ -165,6 +182,17 @@ for(const [from,to] of [['mercado','casa'],['casa','mercado']]){
     }finally{route.dispose()}
   })
 }
+
+test('a volta livre conserva o quadro de chegada e a posição do pet junto à porta',()=>{
+  const route=cityFreeRoute({id:1,species:'cachorro',growth:0},'mercado','casa')
+  try{
+    let frames=0
+    while(frames<200 && route.step(frames*dt)!==null)frames++
+    assert.equal(frames,179)
+    const {x,z}=route.root.position
+    assert.ok(Math.hypot(x-7.67572,z-6.19760)<.001,'posição do pet na chegada: '+[x,z])
+  }finally{route.dispose()}
+})
 
 test('deslocamento usa eixos finais, escala externa e a menor volta entre ±π',()=>{
   const root=new Group(),travel={}

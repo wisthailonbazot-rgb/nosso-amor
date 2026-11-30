@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { advanceRunner, tickRunner, IMPULSO, VEL_INICIAL, TETO_PONTOS, PET_X, nascer } from '../world/runnerPhysics.js'
 import { useRunnerSurface, surfaceStyle } from '../world/runnerSurface.jsx'
+import './PetRunner.css'
 import { Painter } from './pixel'
 import { drawPet } from './PetCanvas'
 import useRelogioJogoPet from '../screens/useRelogioJogoPet'
@@ -82,7 +83,8 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
       noAr: false,
       vel: VEL_INICIAL,
       coisas: [nascer(dim.w + 40, 'pedra')],
-      proxima: dim.w + 200,
+      // Distância até criar o segundo objeto na borda direita da pista.
+      proxima: 150,
       pontos: 0,
       vidas: 3,
       partidaId: `c${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -143,16 +145,18 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
     if (!relogio.jogando() || gesto.current || e.button !== 0) return
     e.preventDefault()
     e.currentTarget.focus({ preventScroll: true })
-    gesto.current = { id: e.pointerId, y: e.clientY, usado: false, t: performance.now() }
+    gesto.current = { id: e.pointerId, x: e.clientX, y: e.clientY, usado: false, t: performance.now() }
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* segue sem captura */ }
   }
 
   function moverGesto(e) {
     const g = gesto.current
     if (!g || g.id !== e.pointerId || g.usado) return
+    const dx = e.clientX - g.x
     const dy = e.clientY - g.y
-    if (Math.abs(dy) < GESTO_MIN) return
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < GESTO_MIN) return
     g.usado = true
+    if (Math.abs(dx) > Math.abs(dy)) return
     if (dy < 0) pular()
     else abaixar()
   }
@@ -160,6 +164,8 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   function fimGesto(e) {
     const g = gesto.current
     if (!g || g.id !== e.pointerId) return
+    // Um gesto curto pode chegar à soltura antes do próximo pointermove.
+    moverGesto(e)
     gesto.current = null
     try { e.currentTarget.releasePointerCapture?.(e.pointerId) } catch { /* já solto */ }
     // Toque seco, sem arrastar, continua valendo como pular. Tirar isso
@@ -222,49 +228,51 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
 
   return (
     <>
-      <div
-        ref={quadroRef}
-        role="region"
-        aria-label="Pista de corrida"
-        aria-describedby="controles-corrida"
-        tabIndex={placar.rodando && !pausado ? 0 : -1}
-        onKeyDown={tecla}
-        className={`runner-frame ${telaCheia ? 'cheia' : ''}`}
-        onPointerDown={inicioGesto}
-        onPointerMove={moverGesto}
-        onPointerUp={fimGesto}
-        onPointerCancel={cancelarGesto}
-        onLostPointerCapture={cancelarGesto}
-      >
-        <canvas ref={canvasRef} className="runner-canvas" style={{visibility:view.ready?'hidden':'visible'}} />
-        {ativo && <canvas ref={view.canvas} aria-hidden="true" style={{...surfaceStyle,visibility:view.ready?'visible':'hidden'}} />}
-        {/* O placar mora DENTRO da pista. Ele é posicionado de forma absoluta, e
-            fora de um pai com `position: relative` ele se ancorava na PÁGINA —
-            aparecia por cima do título da tela, não sobre o jogo. */}
-        <div className="game-hud">
-          <strong>{placar.pontos} petiscos</strong>
-          <span role="img" aria-label={`${placar.vidas} de 3 vidas`}>
-            {'●'.repeat(Math.max(0, placar.vidas))}
-            {'○'.repeat(Math.max(0, 3 - placar.vidas))}
-          </span>
-        </div>
-        {pausado && <div className="runner-overlay" role="status"><strong>Corrida pausada</strong></div>}
-        {!placar.rodando && (
-          <div className="runner-overlay">
-            {fim ? (
-              <>
-                <strong>{fim.pontos} petiscos</strong>
-                <span>
-                  {fim.pontos >= TETO_PONTOS
-                    ? 'Correu tudo que dava!'
-                    : 'As três vidas acabaram.'}
-                </span>
-              </>
-            ) : (
-              <strong>Pegue os petiscos</strong>
-            )}
+      <div className={telaCheia ? 'runner-viewport-full' : undefined}>
+        <div
+          ref={quadroRef}
+          role="region"
+          aria-label="Pista de corrida"
+          aria-describedby="controles-corrida"
+          tabIndex={placar.rodando && !pausado ? 0 : -1}
+          onKeyDown={tecla}
+          className={`runner-frame ${telaCheia ? 'cheia' : ''}`}
+          onPointerDown={inicioGesto}
+          onPointerMove={moverGesto}
+          onPointerUp={fimGesto}
+          onPointerCancel={cancelarGesto}
+          onLostPointerCapture={cancelarGesto}
+        >
+          <canvas ref={canvasRef} className="runner-canvas" style={{visibility:view.ready?'hidden':'visible'}} />
+          {ativo && <canvas ref={view.canvas} aria-hidden="true" style={{...surfaceStyle,visibility:view.ready?'visible':'hidden'}} />}
+          {/* O placar mora DENTRO da pista. Ele é posicionado de forma absoluta, e
+              fora de um pai com `position: relative` ele se ancorava na PÁGINA —
+              aparecia por cima do título da tela, não sobre o jogo. */}
+          <div className="game-hud">
+            <strong>{placar.pontos} petiscos</strong>
+            <span role="img" aria-label={`${placar.vidas} de 3 vidas`}>
+              {'●'.repeat(Math.max(0, placar.vidas))}
+              {'○'.repeat(Math.max(0, 3 - placar.vidas))}
+            </span>
           </div>
-        )}
+          {pausado && <div className="runner-overlay" role="status"><strong>Corrida pausada</strong></div>}
+          {!placar.rodando && (
+            <div className="runner-overlay">
+              {fim ? (
+                <>
+                  <strong>{fim.pontos} petiscos</strong>
+                  <span>
+                    {fim.pontos >= TETO_PONTOS
+                      ? 'Correu tudo que dava!'
+                      : 'As três vidas acabaram.'}
+                  </span>
+                </>
+              ) : (
+                <strong>Pegue os petiscos</strong>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <p id="controles-corrida" className="muted tiny center">

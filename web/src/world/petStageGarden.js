@@ -40,7 +40,7 @@ export function makeGarden(scene, renderer, refresh) {
   }
   const wood=scan(woodUrl)
   const groundMaterial = new THREE.MeshStandardMaterial({
-    map: scan(soilUrl,false,11,9), normalMap:scan(soilNormalUrl,true,11,9),
+    map: scan(soilUrl,false,14,14), normalMap:scan(soilNormalUrl,true,14,14),
     normalScale:new THREE.Vector2(0.65,0.65), roughness: 1, transparent: true, vertexColors:true,
   })
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND.width, GROUND.depth,100,80), groundMaterial)
@@ -101,9 +101,9 @@ export function makeGarden(scene, renderer, refresh) {
         pick(greens),between(-0.12,0.52),j*2.4+random(),0,leaves)
     }
   }
-  for (let i=0;i<1700;i++) {
-    const x=between(-7.8,7.8), z=between(-7,3.4), edge=clearing(x,z)
-    if (edge < -0.3 || (edge < 0.25 && random() < 0.76)) continue
+  for (let i=0;i<2100;i++) {
+    const x=between(-8,8), z=between(-8,8), edge=clearing(x,z)
+    if (Math.hypot(x,z)>8.8 || edge < -0.3 || (edge < 0.25 && random() < 0.76)) continue
     const h=between(0.06,0.23) * (1+Math.min(0.7,edge*0.32))
     tuft(x,0,z,h,5)
   }
@@ -135,7 +135,7 @@ export function makeGarden(scene, renderer, refresh) {
   // Cada maciço se organiza em torno de um centro, com bordas irregulares.
   const beds = [[-1.85,0.5,0.64,'daisy'],[1.92,0.48,0.5,'poppy'],
     [-2.15,-2.4,0.65,'lavender'],[1.28,-2.32,0.64,'daisy'],
-    [-3.6,1.5,0.7,'poppy'],[3.6,-0.7,1.0,'lavender'],[-0.85,-4.1,0.58,'poppy']]
+    [-3.6,1.5,0.7,'poppy'],[3.6,-0.7,1.0,'lavender'],[-0.85,-4.1,0.58,'poppy'],[1.0,4.5,.75,'lavender'],[-2.8,5.6,.9,'daisy']]
   for (const [x,z,r,type] of beds) {
     for(let j=0;j<24;j++) {
       const a=random()*TAU, d=r*Math.sqrt(random())
@@ -147,7 +147,7 @@ export function makeGarden(scene, renderer, refresh) {
 
   const stoneShades = ['#dedacd','#f6e9d5','#d6d7be','#eae2d2','#d0c9ba']
   // Pedras de passagem embutidas no caminho que chega à porteira.
-  for(let i=0;i<11;i++) {
+  for(let i=0;i<16;i++) {
     const z=-1.35-i*0.44, x=0.36*Math.sin(z*0.94)-0.13*z
     add('stone',x+between(-0.22,0.22),0.012,z,between(0.54,0.86),0.12,between(0.34,0.51),
       pick(stoneShades),0,random(),0,granite)
@@ -159,14 +159,14 @@ export function makeGarden(scene, renderer, refresh) {
   }
   // Mureta de pedra seca, com juntas desencontradas e musgo no topo.
   for(let row=0;row<3;row++) for(let i=0;i<29;i++) {
-    const x=-8.7+i*0.62+row%2*0.29, z=-3.42-0.20*Math.cos(x)
+    const x=-8.7+i*0.62+row%2*0.29, z=-7.65-0.20*Math.cos(x)
     if(x>-0.5 && x<1.6) continue
     add('stone',x,0.13+row*0.21,z,between(0.69,0.88),between(0.29,0.37),between(0.46,0.59),
       pick(stoneShades),between(-0.1,0.1),between(-0.30,0.30),between(-0.10,0.10),granite)
     if(row===2 && i%3!==0) tuft(x,0.63,z,0.17,6,true)
   }
 
-  const fenceZ = x => -4.15+0.20*Math.sin(x*0.56)
+  const fenceZ = x => -8.15+0.20*Math.sin(x*0.56)
   for(let i=-6;i<=5;i++) {
     const x=1.08+i*1.78,z=fenceZ(x), xx=x+1.78, zz=fenceZ(xx)
     const top=between(0.99,1.16)
@@ -221,7 +221,8 @@ export function makeGarden(scene, renderer, refresh) {
   add('stone',canX-0.54,0.51,canZ+0.035,0.18,0.085,0.16,'#b0ac8b',0,0,0.74,metal)
 
   // Troncos e ramos nas bordas emolduram o horizonte. A folhagem tem silhueta aberta.
-  for(const [x,z,h] of [[-3.9,-3.5,3.25],[3.8,-4.8,3.0],[-6.7,-6.2,3.7],[6.3,-6.4,3.6]]) {
+  for(const [x,z,h] of [[-5.8,-7.2,3.25],[4.8,-8,3.0],[-8.4,2.6,3.7],
+    [8.7,1.6,3.6],[-4.8,8.6,3.3],[5.4,8.1,3.6]]) {
     beam([x,0,z],[x-0.1,h*0.76,z],0.30,0.27,'#82735b','post')
     for(let i=0;i<14;i++) {
       const a=i*2.39, radius=between(0.45,1.35)

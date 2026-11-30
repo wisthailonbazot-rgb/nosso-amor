@@ -136,6 +136,57 @@ test('minijogos locais no '+motor, async t => {
     assert.deepEqual(await page.evaluate(() => window.comandos), ['game'])
   })
 
+  await t.test('toque, arrastos e teclado atravessam a pista inclusive após pausa no salto', async t => {
+    const { page, botao, clicar, envios } = await abrir(t)
+    await page.evaluate(() => { Math.random = () => 0.18 })
+    await botao('Começar a corrida').tap({ force: true })
+    const pista = page.getByRole('region', { name: 'Pista de corrida' })
+    const box = await pista.boundingBox()
+    const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
+    await page.evaluate(() => { window.comandos = []; window.casalSound = som => window.comandos.push(som) })
+    const cdp = motor === 'chrome' ? await page.context().newCDPSession(page) : null
+    async function arrastar(dx, dy) {
+      if (cdp) {
+        const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+        await touch('touchStart', [{ x, y }])
+        await touch('touchMove', [{ x: x + dx, y: y + dy }])
+        await touch('touchEnd', [])
+      } else {
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + dx, y + dy)
+        await page.mouse.up()
+      }
+    }
+    await arrastar(60, 0)
+    assert.deepEqual(await page.evaluate(() => window.comandos), [])
+    await arrastar(0, -50)
+    assert.deepEqual(await page.evaluate(() => window.comandos), ['game'])
+    await page.clock.runFor(3184)
+    await page.touchscreen.tap(x, y)
+    await page.clock.runFor(128)
+    await clicar('Pausar corrida')
+    await page.clock.fastForward(190000)
+    await botao('Continuar corrida').focus()
+    await page.keyboard.press('Space')
+    assert.equal(await pista.evaluate(el => el === document.activeElement), true)
+    await page.clock.runFor(390)
+    await pista.getByRole('img', { name: '3 de 3 vidas' }).waitFor()
+    // Cinco petiscos chegam antes dos galhos da sequência determinística.
+    await page.clock.runFor(4298)
+    await page.evaluate(() => { Math.random = () => 0.8 })
+    await page.clock.runFor(2680)
+    await pista.getByText('5 petiscos').waitFor()
+    await arrastar(0, 50)
+    await page.clock.runFor(1520)
+    await page.keyboard.press('ArrowDown')
+    await page.clock.runFor(900)
+    await pista.getByRole('img', { name: '3 de 3 vidas' }).waitFor()
+    await page.clock.runFor(1000)
+    await pista.getByRole('img', { name: '2 de 3 vidas' }).waitFor()
+    assert.deepEqual(envios, [])
+  })
+
   await t.test('corrida sobrevive à troca de aba e exclui o intervalo do resultado', async t => {
     const { page, botao, clicar, envios } = await abrir(t)
     await page.evaluate(() => { Math.random = () => 0.55 })
@@ -156,6 +207,25 @@ test('minijogos locais no '+motor, async t => {
     assert.equal(envios.length, 1)
     assert.equal(envios[0].game, 'corrida')
     assert.ok(envios[0].duration_ms > 5000 && envios[0].duration_ms < 17500)
+  })
+
+  await t.test('em paisagem a pista cheia mantém altura para o salto e o botão de pausa cabe na tela', async t => {
+    const { page, botao } = await abrir(t)
+    await page.setViewportSize({ width: 844, height: 390 })
+    await botao('Tela cheia').tap({ force: true })
+    await botao('Começar a corrida').tap({ force: true })
+    const pista = page.getByRole('region', { name: 'Pista de corrida' })
+    await page.keyboard.press('ArrowUp')
+    await page.clock.runFor(256)
+    const box = await pista.boundingBox()
+    assert.ok(box.width > 320 && box.height >= box.width * 150 / 320 - 1, JSON.stringify(box))
+    const pausa = await botao('Pausar corrida').boundingBox()
+    assert.ok(pausa.y >= box.y + box.height && pausa.y + pausa.height <= 390)
+    await botao('Pausar corrida').tap({ force: true })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await botao('Continuar corrida').tap({ force: true })
+    await page.clock.runFor(300)
+    await pista.getByRole('img', { name: '3 de 3 vidas' }).waitFor()
   })
 
   await t.test('com 9 de energia só a bolinha pode começar', async t => {

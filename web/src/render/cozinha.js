@@ -485,7 +485,7 @@ function desenharComida(p, ing, estado, col, row, z, origin, cor) {
  * Sem isto, o item aparecia na mão de quem ainda estava indo buscá-lo, sumia da
  * tábua antes de alguém chegar nela, e pousava no balcão adiantado.
  */
-function visivel(dono, campo, agora) {
+export function visivel(dono, campo, agora) {
   const quando = dono?.[`${campo}_ms`]
   return quando != null && agora < quando ? dono[`${campo}_antes`] : dono?.[campo]
 }
@@ -610,6 +610,14 @@ export function ondeEsta(c, agora) {
   const dur = c.chega_ms - c.saiu_ms
   if (dur <= 0 || agora >= c.chega_ms) return { col: c.col, row: c.row, andando: false }
   const f = Math.max(0, (agora - c.saiu_ms) / dur)
+  if (c.caminho?.length > 1) {
+    const passo = f * (c.caminho.length - 1)
+    const i = Math.min(c.caminho.length - 2, Math.floor(passo))
+    const [x, z] = c.caminho[i]
+    const [nx, nz] = c.caminho[i + 1]
+    return { col: x + (nx - x) * (passo - i), row: z + (nz - z) * (passo - i),
+      andando: true, dc: nx - x, dr: nz - z }
+  }
   return {
     col: c.de_col + (c.col - c.de_col) * f,
     row: c.de_row + (c.row - c.de_row) * f,

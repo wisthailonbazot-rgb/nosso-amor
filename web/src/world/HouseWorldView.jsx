@@ -23,7 +23,7 @@ export default function HouseWorldView(props) {
   useLayoutEffect(()=>{
     const host=mount.current
     const canvas=document.createElement('canvas')
-    canvas.setAttribute('aria-label','Maquete tridimensional da casa e do quintal')
+    canvas.setAttribute('aria-label','Maquete tridimensional da casa e do quintal. Arraste para girar a vista. Use dois dedos para deslocar e ajustar o zoom.')
     host.append(canvas)
     let engine,closed=false
     const fail=(error)=>{
@@ -118,7 +118,7 @@ export default function HouseWorldView(props) {
       if(pos)props.onPickTile?.({...g.tile,col:g.tile.col+Math.round(pos.x-g.ground.x),row:g.tile.row+Math.round(pos.z-g.ground.z)},e,true)
     } else if(g.kind==='tap' && g.moved) {
       resetFollow()
-      engine.pan(engine.floorPoint(g.last.x,g.last.y),engine.floorPoint(point.x,point.y))
+      engine.orbit(point.x-g.last.x,point.y-g.last.y)
     }
     g.last=point
   }

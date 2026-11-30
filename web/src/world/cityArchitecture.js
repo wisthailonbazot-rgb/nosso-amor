@@ -46,7 +46,7 @@ function lettering() {
     mesh.name='Letreiros de fachada'
     return {mesh,dispose(){geometry.dispose();material.dispose();texture.dispose()}}
   }
-  return {add,finish}
+  return {add,finish,positions:pos}
 }
 function frontage(b,labels,cx,cz,yaw=0) {
   const point=(x,y,z)=>V(cx+x*Math.cos(yaw)+z*Math.sin(yaw),curb+y,cz-x*Math.sin(yaw)+z*Math.cos(yaw))
@@ -219,11 +219,11 @@ function civic(f) {
   f.box('metal',.032,2.58,1.092,.023,.13,.02,ink,0,-.33)
 }
 const buildings={
-  casa:{build:house,dx:2.48,dz:1.95,w:4.12,d:3.37,h:2.52},
-  missoes:{build:civic,dx:1.07,dz:2.27,w:1.94,d:2.55,h:2.95},
-  fliperama:{build:arcade,dx:2.0,dz:1.60,w:3.67,d:3.26,h:2.27},
-  petshop:{build:pets,dx:1.92,dz:1.50,w:3.49,d:2.95,h:2.06,yaw:Math.PI*.02},
-  mercado:{build:market,dx:2.70,dz:2.89,w:4.25,d:3.78,h:2.23,yaw:Math.PI},
+  casa:{build:house,dx:2.48,dz:1.95},
+  missoes:{build:civic,dx:1.07,dz:2.27},
+  fliperama:{build:arcade,dx:2.0,dz:1.60},
+  petshop:{build:pets,dx:1.92,dz:1.50,yaw:Math.PI*.02},
+  mercado:{build:market,dx:2.70,dz:2.89,yaw:Math.PI},
 }
 function footpath(b,points,width=.62){
   for(let i=1;i<points.length;i++){
@@ -299,9 +299,40 @@ function neighborhood(b,labels) {
   }
   streetTree(b,6.76,1.11,.54)
 }
+// Keep the triangles of each destination together for picking. Rendering still
+// batches the whole neighborhood by material. The box rejects distant rays.
+function beginSilhouette(batch,labels){
+  const starts=new Map(Array.from(batch.buckets,([name,data])=>
+    [name,[data.pos.length,data.indices.get(0)?.length || 0]]))
+  const signStart=labels.positions.length
+  return function finish(place,material){
+    const positions=labels.positions.slice(signStart)
+    const indices=Array.from({length:positions.length/3},(_,i)=>i)
+    for(const [name,data] of batch.buckets){
+      const [start,indexStart]=starts.get(name) || [0,0]
+      if(start===data.pos.length)continue
+      const offset=(positions.length-start)/3
+      for(let i=start;i<data.pos.length;i++)positions.push(data.pos[i])
+      const faces=data.indices.get(0)
+      for(let i=indexStart;i<faces.length;i++)indices.push(faces[i]+offset)
+    }
+    const geometry=new T.BufferGeometry()
+    geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+    geometry.setIndex(indices)
+    geometry.computeBoundingBox()
+    const mesh=new T.Mesh(geometry,material)
+    mesh.userData.place=place
+    return {place,box:geometry.boundingBox,mesh}
+  }
+}
+
 export function createCityArchitecture(){
   const finishes=createLotMaterials(),b=new LotGeometry(finishes.materials),labels=lettering()
-  const hits=[]
+  const hits=[],pickMaterial=new T.MeshBasicMaterial()
+  function disposeHits(){
+    for(const {mesh} of hits)mesh.geometry.dispose()
+    pickMaterial.dispose()
+  }
   let signs
   try{
     addStreets(b)
@@ -311,6 +342,7 @@ export function createCityArchitecture(){
       if(!spec) continue
       const cx=place.x+spec.dx,cz=place.y+spec.dz
       const f=frontage(b,labels,cx,cz,spec.yaw);f.batch=b
+      const silhouette=beginSilhouette(b,labels)
       spec.build(f)
       const back=frontage(b,labels,cx,cz,(spec.yaw || 0)+pi)
       if(place.code==='mercado'){
@@ -321,12 +353,12 @@ export function createCityArchitecture(){
       }
       const side=frontage(b,labels,cx,cz,(spec.yaw || 0)+pi/2)
       if(place.code!=='missoes')windowFrame(side,-.10,.52,(place.code==='casa'?3.76:place.code==='fliperama'?3.52:place.code==='mercado'?4.11:3.28)/2,.64,.53)
-      hits.push({place,box:new T.Box3(V(cx-spec.w/2,curb,cz-spec.d/2),V(cx+spec.w/2,curb+spec.h,cz+spec.d/2))})
+      hits.push(silhouette(place,pickMaterial))
     }
     b.finish(0)
     signs=labels.finish();b.root.add(signs.mesh);b.root.name='Bairro do casal'
     return {root:b.root,hits,dispose(){
-      signs.mesh.removeFromParent();signs.dispose();b.dispose();finishes.dispose()
+      disposeHits();signs.mesh.removeFromParent();signs.dispose();b.dispose();finishes.dispose()
     }}
-  }catch(error){signs?.dispose();b.dispose();finishes.dispose();throw error}
+  }catch(error){disposeHits();signs?.dispose();b.dispose();finishes.dispose();throw error}
 }

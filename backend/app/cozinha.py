@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import copy
 import random
+from collections import deque
 from datetime import datetime, timezone
 
 # ============================================================ os ingredientes
@@ -167,6 +168,8 @@ T_PASSO = 260       # quanto leva pra andar UMA celula
 T_SUJAR = 9_000     # depois de entregue, quanto tempo ate o prato voltar sujo
 
 DURACAO_RODADA = 180_000  # 3 minutos
+CARDAPIO_TRANQUILO = ("salada", "macarrao", "hamburguer", "casal")
+DURACAO_TRANQUILA = 360_000
 PRATOS = 3                # poucos de propósito: e o que obriga alguem a lavar
 
 # O ritmo dos pedidos APERTA com o tempo: comeca folgado e fecha. E a forma de
@@ -302,6 +305,33 @@ def _vizinhas_livres(estacao: dict, ocupadas: set) -> list[tuple[int, int]]:
     return saida
 
 
+def _trajeto_ate_estacao(origem: tuple[int, int], vizinhas: list, ocupadas: set) -> list:
+    """Escolhe a face acessível mais próxima e reconstrói cada passo do corredor."""
+    parentes = {origem: None}
+    distancias = {origem: 0}
+    fila = deque([origem])
+    while fila:
+        atual = fila.popleft()
+        for dc, dr in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            prox = (atual[0] + dc, atual[1] + dr)
+            if not (0 <= prox[0] < LARGURA and 0 <= prox[1] < ALTURA):
+                continue
+            if prox in parentes or prox in ocupadas:
+                continue
+            parentes[prox] = atual
+            distancias[prox] = distancias[atual] + 1
+            fila.append(prox)
+    acessiveis = [celula for celula in vizinhas if celula in parentes]
+    if not acessiveis:
+        raise Recusado("Não dá pra chegar nessa estação agora")
+    cursor = min(acessiveis, key=lambda c: (distancias[c], c))
+    caminho = []
+    while cursor is not None:
+        caminho.append(cursor)
+        cursor = parentes[cursor]
+    return caminho[::-1]
+
+
 def _distancia(a: tuple[int, int], b: tuple[int, int]) -> int:
     """Quarteirão, e não linha reta: o cozinheiro anda em cruz, não na diagonal."""
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
@@ -313,24 +343,23 @@ def agora_ms() -> int:
     return int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
-def nova_partida(nivel: int, solo: bool, semente: int, inicio_ms: int | None = None) -> dict:
+def nova_partida(nivel: int, solo: bool, semente: int, inicio_ms: int | None = None,
+                 *, modo: str = "classico") -> dict:
     inicio = inicio_ms if inicio_ms is not None else agora_ms()
     estacoes = montar_estacoes(nivel)
     ocupadas = celulas_ocupadas(estacoes)
     # Os dois cozinheiros nascem em cantos opostos do chão livre. Nascer juntos
     # faria os dois correrem pro mesmo lado nos primeiros segundos.
-    livres = sorted(
-        (c, r)
-        for r in range(ALTURA) for c in range(LARGURA)
-        if (c, r) not in ocupadas
-    )
-    berco = [livres[0], livres[-1]] if len(livres) >= 2 else [(1, 1), (1, 1)]
+    livres = sorted((c, r) for c in range(LARGURA) for r in range(ALTURA)
+                    if (c, r) not in ocupadas and _vizinhas_livres({"col": c, "row": r}, ocupadas))
+    berco = [livres[0], livres[-1]]
     return {
         "nivel": nivel,
+        "modo": modo,
         "solo": solo,
         "semente": semente,
         "inicio_ms": inicio,
-        "fim_ms": inicio + DURACAO_RODADA,
+        "fim_ms": inicio + (DURACAO_TRANQUILA if modo == "tranquilo" else DURACAO_RODADA),
         "estacoes": estacoes,
         # SOZINHO tem UM cozinheiro, e nao dois.
         #
@@ -369,7 +398,7 @@ def nova_partida(nivel: int, solo: bool, semente: int, inicio_ms: int | None = N
         "pratos_sujos": [],   # lista de horas em que cada um VOLTA sujo
         "pedidos": [],
         "proximo_id": 1,
-        "proximo_pedido_ms": inicio + 2_000,
+        "proximo_pedido_ms": inicio if modo == "tranquilo" else inicio + 2_000,
         "pontos": 0,
         "entregues": 0,
         "perdidos": 0,
@@ -406,7 +435,7 @@ def _proximo_evento(estado: dict) -> int | None:
             prazos.append(estacao["fim_ms"])
     prazos.extend(estado["pratos_sujos"])
     for pedido in estado["pedidos"]:
-        if not pedido["entregue"]:
+        if estado.get("modo") != "tranquilo" and not pedido["entregue"]:
             prazos.append(pedido["vence_ms"])
     if not estado["acabou"]:
         prazos.append(estado["proximo_pedido_ms"])
@@ -503,8 +532,11 @@ def _aplicar(estado: dict, quando: int, avisos: list) -> None:
             # A hora de QUEIMAR já é marcada aqui, a partir de `quando`. É o que
             # permite ao app desenhar a barra vermelha sem saber a regra: ele só
             # conhece um começo e um fim.
-            estacao["fase"] = "queimando"
-            estacao["fim_ms"] = quando + T_QUEIMAR
+            if estado.get("modo") == "tranquilo":
+                estacao["fase"] = estacao["fim_ms"] = None
+            else:
+                estacao["fase"] = "queimando"
+                estacao["fim_ms"] = quando + T_QUEIMAR
             avisos.append({"tipo": "cozinhou", "col": estacao["col"], "row": estacao["row"]})
         elif estacao["fase"] == "queimando" and item:
             item["estado"] = QUEIMADO
@@ -532,7 +564,7 @@ def _aplicar(estado: dict, quando: int, avisos: list) -> None:
 
     # ----------------------------------------------------- pedidos que vencem
     for pedido in estado["pedidos"]:
-        if pedido["entregue"] or pedido["vence_ms"] > quando:
+        if estado.get("modo") == "tranquilo" or pedido["entregue"] or pedido["vence_ms"] > quando:
             continue
         pedido["entregue"] = True
         pedido["perdido"] = True
@@ -556,20 +588,21 @@ def _aplicar(estado: dict, quando: int, avisos: list) -> None:
     if estado["acabou"] or estado["proximo_pedido_ms"] > quando:
         return
     abertos = sum(1 for p in estado["pedidos"] if not p["entregue"])
-    if abertos < PEDIDOS_SIMULTANEOS:
-        codigo = _sortear_receita(estado)
+    tranquilo = estado.get("modo") == "tranquilo"
+    if abertos < (1 if tranquilo else PEDIDOS_SIMULTANEOS):
+        codigo = CARDAPIO_TRANQUILO[estado["entregues"]] if tranquilo else _sortear_receita(estado)
         estado["pedidos"].append({
             "id": estado["proximo_id"],
             "receita": codigo,
             "nasce_ms": quando,
-            "vence_ms": quando + RECEITAS[codigo]["prazo_ms"],
+            "vence_ms": estado["fim_ms"] if tranquilo else quando + RECEITAS[codigo]["prazo_ms"],
             "entregue": False,
             "perdido": False,
         })
         estado["proximo_id"] += 1
     # O relógio do próximo pedido anda mesmo com a fila cheia — senão ele ficaria
     # parado no passado e o laço giraria sem fim.
-    estado["proximo_pedido_ms"] = quando + _intervalo(estado, quando)
+    estado["proximo_pedido_ms"] = estado["fim_ms"] if tranquilo else quando + _intervalo(estado, quando)
 
 
 
@@ -652,17 +685,22 @@ def mandar(estado: dict, lado: str, estacao_id: int, agora: int) -> dict:
         raise Recusado("Não dá pra chegar nessa estação agora")
 
     origem = (cozinheiro["col"], cozinheiro["row"])
-    destino = min(vizinhas, key=lambda c: (_distancia(origem, c), c))
-    passos = _distancia(origem, destino)
+    # Rodadas antigas podiam nascer no ladrilho isolado atrás da despensa.
+    # Retome a partir do corredor só nesse caso, no primeiro comando novo.
+    if "caminho" not in cozinheiro and not _vizinhas_livres(
+            {"col": origem[0], "row": origem[1]}, ocupadas):
+        corredores = [(c, r) for c in range(LARGURA) for r in range(ALTURA)
+                      if (c, r) not in ocupadas and _vizinhas_livres({"col": c, "row": r}, ocupadas)]
+        origem = min(corredores, key=lambda celula: (_distancia(origem, celula), celula))
+    caminho = _trajeto_ate_estacao(origem, vizinhas, ocupadas)
+    destino = caminho[-1]
+    passos = len(caminho) - 1
     # Ele só começa a andar quando terminar de chegar onde já estava indo.
     partida = max(agora, cozinheiro["chega_ms"])
     chegada = partida + passos * T_PASSO
 
-    cozinheiro["de_col"], cozinheiro["de_row"] = origem
-    cozinheiro["col"], cozinheiro["row"] = destino
-    cozinheiro["saiu_ms"] = partida
-    cozinheiro["chega_ms"] = chegada
-    cozinheiro["estacao_alvo"] = estacao_id
+    if estado.get("modo") == "tranquilo" and chegada >= estado["fim_ms"]:
+        raise Recusado("O expediente termina antes da chegada")
 
     # ------------------------------------------ o que MUDA so aparece na chegada
     #
@@ -687,6 +725,12 @@ def mandar(estado: dict, lado: str, estacao_id: int, agora: int) -> dict:
 
     resultado = _agir(estado, cozinheiro, estacao, chegada)
 
+    cozinheiro["caminho"] = caminho
+    cozinheiro["de_col"], cozinheiro["de_row"] = origem
+    cozinheiro["col"], cozinheiro["row"] = destino
+    cozinheiro["saiu_ms"] = partida
+    cozinheiro["chega_ms"] = chegada
+    cozinheiro["estacao_alvo"] = estacao_id
     if cozinheiro["mao"] != antes_mao:
         cozinheiro["mao_antes"] = antes_mao
         cozinheiro["mao_ms"] = chegada
@@ -822,6 +866,9 @@ def _agir(estado: dict, cozinheiro: dict, estacao: dict, quando: int) -> dict:
     if estacao["fim_ms"] is not None and estacao["fase"] in ("picando", "lavando"):
         raise Recusado("Espere terminar")
 
+    if estado.get("modo") == "tranquilo" and estacao["fase"] == "cozinhando":
+        raise Recusado("Espere a panela terminar. A comida fica quentinha aqui.")
+
     if mao is None:
         if estacao["item"] is None:
             raise Recusado("Não há nada aqui")
@@ -833,6 +880,13 @@ def _agir(estado: dict, cozinheiro: dict, estacao: dict, quando: int) -> dict:
 
     # tem coisa na mão: ou monta no que está lá, ou larga
     if estacao["item"] is not None:
+        if estado.get("modo") == "tranquilo":
+            prato, item = (mao, estacao["item"]) if mao["ing"] == "prato" else (estacao["item"], mao)
+            if prato["ing"] == "prato":
+                pedido = next((p for p in estado["pedidos"] if not p["entregue"]), None)
+                dentro = [(i["ing"], i["estado"]) for i in prato["montado"]]
+                if not pedido or (item["ing"], item["estado"]) not in _falta(RECEITAS[pedido["receita"]]["itens"], dentro):
+                    raise Recusado("Confira a comanda. Esse ingrediente não entra no prato assim.")
         montado = _montar(mao, estacao["item"])
         if montado is None:
             raise Recusado("Isso não vai junto")
@@ -849,12 +903,14 @@ def _agir(estado: dict, cozinheiro: dict, estacao: dict, quando: int) -> dict:
     # estação vazia: larga, e ela começa a trabalhar se souber
     if mao["ing"] == "prato" and tipo in ("tabua", "panela"):
         raise Recusado("Prato não vai na tábua nem na panela")
+    if tipo == "tabua" and _passo(mao["ing"], mao["estado"]) != PICADO:
+        raise Recusado("Isso não se pica")
+    if tipo == "panela" and _passo(mao["ing"], mao["estado"]) != COZIDO:
+        raise Recusado("Isso não se cozinha assim")
     estacao["item"] = mao
     cozinheiro["mao"] = None
 
     if tipo == "tabua":
-        if _passo(estacao["item"]["ing"], estacao["item"]["estado"]) != PICADO:
-            raise Recusado("Isso não se pica")
         estacao["fase"] = "picando"
         estacao["fim_ms"] = quando + T_PICAR
         # Picar ocupa; cozinhar não. É a diferença entre as duas estações, e é o
@@ -863,8 +919,6 @@ def _agir(estado: dict, cozinheiro: dict, estacao: dict, quando: int) -> dict:
         return {"som": "picar"}
 
     if tipo == "panela":
-        if _passo(estacao["item"]["ing"], estacao["item"]["estado"]) != COZIDO:
-            raise Recusado("Isso não se cozinha assim")
         estacao["fase"] = "cozinhando"
         estacao["fim_ms"] = quando + T_COZINHAR
         return {"som": "panela"}
@@ -909,6 +963,9 @@ def _entregar(estado: dict, cozinheiro: dict, quando: int) -> dict:
         if candidatos:
             alvo = min(candidatos, key=lambda p: p["vence_ms"])
 
+    tranquilo = estado.get("modo") == "tranquilo"
+    if tranquilo and alvo is None:
+        raise Recusado("Ainda falta ingrediente. Complete o prato e volte à entrega.")
     cozinheiro["mao"] = None
     # O prato vai pra pia daqui a pouco, tenha dado certo ou não. São poucos
     # pratos, e é essa volta que obriga alguém a largar a panela e ir lavar.
@@ -926,9 +983,13 @@ def _entregar(estado: dict, cozinheiro: dict, quando: int) -> dict:
     # cheio na hora do prazo. Nunca vale MENOS que o valor cheio — a pressa é
     # prêmio, e não punição pra quem entregou em cima da hora.
     sobra = max(0, alvo["vence_ms"] - quando) / max(1, receita["prazo_ms"])
-    ganho = int(round(receita["pontos"] * (1 + 0.5 * sobra)))
+    ganho = receita["pontos"] if tranquilo else int(round(receita["pontos"] * (1 + 0.5 * sobra)))
     estado["pontos"] += ganho
     estado["entregues"] += 1
+    if tranquilo:
+        if estado["entregues"] == len(CARDAPIO_TRANQUILO):
+            estado["fim_ms"] = quando
+        estado["proximo_pedido_ms"] = quando
     return {"som": "entregue", "entregue": True, "pontos": ganho, "receita": codigo}
 
 
@@ -1006,6 +1067,8 @@ def _quem_livre(estado: dict, estacao) -> str | None:
     ]
     if not livres:
         return None
+    if estado.get("modo") == "tranquilo":
+        livres = [lado for lado in livres if not estado["cozinheiros"][lado]["ocupado_ate_ms"]] or livres
     if estacao is None:
         return livres[0]
     alvo = (estacao["col"], estacao["row"])
@@ -1133,15 +1196,25 @@ def _dica_bruta(estado: dict) -> dict | None:
     # panelas; so entao vale a pena pegar o prato e passar recolhendo. Funciona
     # igual com um ou com dois.
     if melhor is None:
-        pendente = next(
-            (par for par in faltando if _onde_esta(estado, par[0], par[1]) == (None, None)),
-            None,
-        )
-        if pendente is not None:
-            return _dica_preparar(estado, pedido, pendente[0], pendente[1])
+        pendentes = [par for par in faltando if _onde_esta(estado, *par) == (None, None)]
+        if pendentes:
+            dica = _dica_preparar(estado, pedido, *pendentes[0])
+            if estado.get("modo") == "tranquilo" and not estado["solo"] and dica.get("esperar"):
+                # Enquanto um pica, o outro já pode trabalhar no ingrediente seguinte.
+                for par in pendentes[1:]:
+                    outra = _dica_preparar(estado, pedido, *par)
+                    chef = estado["cozinheiros"].get(outra.get("lado"))
+                    if chef and not chef["ocupado_ate_ms"] and not outra.get("esperar") and outra["estacao"] is not None:
+                        return outra
+            return dica
 
         pia = _primeira(estado, "pia")
         if estado["pratos_limpos"] <= 0:
+            if pia and pia["fase"] == "lavando":
+                return {"estacao": pia["id"], "esperar": True, "texto": "Lavando o prato na pia…",
+                        "receita": pedido["receita"]}
+            if pia and pia.get("sujos", 0) > 0 and _quem_livre(estado, pia) is None:
+                return _dica_largar(estado, pedido)
             if pia is not None and pia.get("sujos", 0) > 0:
                 return {"estacao": pia["id"], "lado": _quem_livre(estado, pia),
                         "texto": "Lave um prato na pia",
@@ -1354,6 +1427,9 @@ def _dica_preparar(estado: dict, pedido: dict, ing: str, preparo: str) -> dict:
 def vista(estado: dict, lado: str, agora: int) -> dict:
     return {
         "agora_ms": agora,
+        "modo": estado.get("modo", "classico"),
+        "meta_entregas": len(CARDAPIO_TRANQUILO) if estado.get("modo") == "tranquilo" else None,
+        "proximo_evento_ms": _proximo_evento(estado),
         "inicio_ms": estado["inicio_ms"],
         "fim_ms": estado["fim_ms"],
         "acabou": estado["acabou"],

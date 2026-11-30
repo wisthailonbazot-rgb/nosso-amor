@@ -52,7 +52,7 @@ export function mountShowroom(host,item,onError,onReady) {
    if(!frame)frame=requestAnimationFrame(()=>{frame=0;render()})
   }
   const down=e=>{
-   if(e.button!==0)return
+   if(e.button!==0 || !e.isPrimary || gesture)return
    gesture=[e.pointerId,e.clientX,e.clientY]
    try{canvas.setPointerCapture(e.pointerId)}catch{/* gesture ended */}
   }
@@ -61,10 +61,11 @@ export function mountShowroom(host,item,onError,onReady) {
    yaw-=(e.clientX-gesture[1])*.015;pitch=Math.max(.12,Math.min(1.10,pitch+(e.clientY-gesture[2])*.009))
    gesture=[e.pointerId,e.clientX,e.clientY];queueRender()
   }
-  const up=()=>{gesture=null}
+  const up=e=>{if(gesture?.[0]===e.pointerId)gesture=null}
   const lost=e=>{e.preventDefault();if(!dead)onError()}
   canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move)
   canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up)
+  canvas.addEventListener('lostpointercapture',up)
   canvas.addEventListener('webglcontextlost',lost)
   const obs=new ResizeObserver(render);obs.observe(host)
   library.create({shape:meta.shape,w:meta.width,d:meta.height,dir:0}).then(obj=>{
@@ -85,6 +86,7 @@ export function mountShowroom(host,item,onError,onReady) {
      dead=true;cancelAnimationFrame(frame);obs.disconnect()
      canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move)
      canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up)
+     canvas.removeEventListener('lostpointercapture',up)
      canvas.removeEventListener('webglcontextlost',lost)
      if(model)library.release(model)
      library.dispose();ground.geometry.dispose();ground.material.dispose();light.shadow.dispose()

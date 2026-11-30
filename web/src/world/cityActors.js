@@ -10,6 +10,8 @@ import { curb } from './cityStreets.js'
 import {placeScenePet,usesPawTravel} from './petSceneTravel.js'
 
 const pi=Math.PI
+const leashSide=.36,leashLead=.31
+const cameraSide=(sin,cos)=>.39*cos-.92*sin
 // Shared with the canvas city so the fallback can resume at the same gate.
 const positionKey='casal.city.position'
 let memoryCell=null
@@ -64,6 +66,24 @@ function step(walker,dt,speed){
 function followPose(sample,side,behind=0){
   const s=Math.sin(sample.yaw),c=Math.cos(sample.yaw)
   return {...sample,x:sample.x+side*c-behind*s,z:sample.z-side*s-behind*c}
+}
+// Average the camera-facing leash offset over the next few pavement segments.
+// A partial window at the end gives the remaining weight to the door pose.
+function upcomingPetOffset(track){
+  const lookAhead=1.6
+  let x=track.x,z=track.z,covered=0,offsetX=0,offsetZ=0
+  for(const [col,row] of track.route){
+    const dx=col+.5-x,dz=row+.5-z,length=Math.hypot(dx,dz)
+    if(length===0)continue
+    const span=Math.min(length,lookAhead-covered)
+    const sin=dx/length,cos=dz/length,side=leashSide*Math.sign(cameraSide(sin,cos))
+    offsetX+=span*(side*cos+leashLead*sin)
+    offsetZ+=span*(-side*sin+leashLead*cos)
+    covered+=span
+    if(covered>=lookAhead)break
+    x=col+.5;z=row+.5
+  }
+  return covered?{x:offsetX/covered,z:offsetZ/covered,weight:covered/lookAhead}:null
 }
 function putActor(actor,pose,dt,time,speed,reduced,immediate=false){
   actor.root.position.set(pose.x,floorHeight(pose.x,pose.z),pose.z)
@@ -129,7 +149,7 @@ export function createCityActors(scene,foley,inFrame=()=>true){
   }
   const headAnchor=new T.Vector3(),spineAnchor=new T.Vector3(),spineWorld=new T.Vector3()
   let petRig,head,spine,arms=[]
-  let petOffsetX=0,petOffsetZ=0
+  let petOffsetX=0,petOffsetZ=0,previewX=0,previewZ=0
   const stride={}
   let previousPetFrame=null
   let onArrival,nearSide=1,sideTarget=1
@@ -225,7 +245,7 @@ export function createCityActors(scene,foley,inFrame=()=>true){
     }
     putActor(mine,pose,dt,time,speed,reduced,immediate)
     // Keep the small animal on the camera-facing side as the path turns.
-    const dot=.39*Math.cos(pose.yaw)-.92*Math.sin(pose.yaw)
+    const dot=cameraSide(Math.sin(pose.yaw),Math.cos(pose.yaw))
     if(Math.abs(dot)>.23)sideTarget=Math.sign(dot)
     nearSide=immediate?sideTarget:nearSide+(sideTarget-nearSide)*(1-Math.exp(-dt*5))
     if(partner){
@@ -237,23 +257,42 @@ export function createCityActors(scene,foley,inFrame=()=>true){
       const track=run?sampleWalk(run,now,120):pose
       // Leave space along the pavement at the market entrance, outside the awning.
       const atMarket=run && !run.progress?.leg && track.place==='mercado'
-      const beside=followPose(track,atMarket?-.56:.36*nearSide,atMarket ? .30 : -.31)
+      const beside=followPose(track,atMarket?-.56:leashSide*nearSide,atMarket ? .30 : -leashLead)
       const settle=immediate || !petRig?1:1-Math.exp(-dt*9)
       petOffsetX+=(beside.x-track.x-petOffsetX)*settle
       petOffsetZ+=(beside.z-track.z-petOffsetZ)*settle
-      const x=track.x+petOffsetX,z=track.z+petOffsetZ
-      const facing=track.yaw+visit.yaw
+      const freePaws=!run && !reduced && usesPawTravel(state.pet.species,'andar')
+      const preview=freePaws && track.route.length?upcomingPetOffset(track):null
+      if(preview){
+        previewX+=(preview.x-previewX)*settle
+        previewZ+=(preview.z-previewZ)*settle
+      }else{
+        previewX=petOffsetX;previewZ=petOffsetZ
+      }
+      const weight=preview?.weight || 0
+      const x=track.x+T.MathUtils.lerp(petOffsetX,previewX,weight)
+      const z=track.z+T.MathUtils.lerp(petOffsetZ,previewZ,weight)
+      const dx=x-pet.root.position.x,dz=z-pet.root.position.z
+      const distance=Math.hypot(dx,dz)
+      const facing=freePaws && track.moving && !immediate && distance>.00001
+        ? Math.atan2(dx,dz) : track.yaw+visit.yaw
       const yaw=immediate?facing:smoothTurn(pet.root.rotation.y,facing,dt)
       const action=track.moving?'andar':visit.action
-      // Side changes at corners can carry the small model faster than a
-      // walking stride can reach. Release the anchors during that correction.
+      // A server clock correction can jump a shared walk ahead in one frame.
       const tracking=!immediate && !reduced && previousPetFrame!==null && dt>0 &&
         now>=previousPetFrame && now-previousPetFrame<=150 && usesPawTravel(state.pet.species,action) &&
-        Math.hypot(x-pet.root.position.x,z-pet.root.position.z)<=2.1*dt+.00001
-      const travel=placeScenePet(pet.root,x,floorHeight(x,z),z,yaw,tracking && stride)
+        (!run || distance<=2.1*dt+.00001)
+      const startX=pet.root.position.x,startZ=pet.root.position.z,startYaw=pet.root.rotation.y
+      // Resolve lift and touchdown between display frames on the free route.
+      const steps=tracking && freePaws?T.MathUtils.clamp(Math.round(dt*60),1,4):1
+      for(let i=1;i<=steps;i++){
+        const t=i/steps
+        const px=T.MathUtils.lerp(startX,x,t),pz=T.MathUtils.lerp(startZ,z,t)
+        const travel=placeScenePet(pet.root,px,floorHeight(px,pz),pz,T.MathUtils.lerp(startYaw,yaw,t),tracking && stride)
+        pet.update(state.pet,action,time-dt*(1-t),dt/steps,reduced,travel)
+      }
       previousPetFrame=reduced || dt<=0?null:now
       soundPose?.(run,state.pet,action,inFrame(x,z))
-      pet.update(state.pet,action,time,dt,reduced,travel)
       // A species/accessory swap replaces the skinned assembly inside the same root.
       if(petRig!==pet.root.children[0]){
         petRig=pet.root.children[0]

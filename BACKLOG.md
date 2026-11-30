@@ -1775,9 +1775,15 @@ Detalhes na seção 9.41 do HANDOFF.
 - [x] Recuperar o login da aba quando o navegador recusa gravar o token e impedir que uma resposta atrasada apague a sessão seguinte.
 - [x] Apoiar as patas do gato e do cachorro no deslocamento real do lote e do passeio e corrigir a freada do coelho ao devolver a bolinha.
 - [x] Cancelar a transferência de modelos ao sair da cena e conferir que os pedidos de outras abas continuem ativos no WebKit.
-- [ ] Refinar o apoio das patas na esquina da volta livre do mercado, preservando a passada do filhote em reta e a posição final do animal na porta.
+- [x] Refinar o apoio das patas na esquina da volta livre do mercado, preservando a passada do filhote em reta e a posição final do animal na porta.
 - [x] Enviar uma gravação nativa de um perfil no Chrome em AAC-LC e ouvi-la até o fim no player do outro perfil em WebKit.
-- [ ] Oferecer reprodução compatível para o histórico de WebM/Opus nos navegadores que recebem o arquivo e ficam parados em zero.
+- [x] Oferecer reprodução compatível para o histórico de WebM/Opus nos navegadores que recebem o arquivo e ficam parados em zero.
 - [ ] Confirmar a percepção do som no alto-falante do casal e o uso de microfone e dados móveis no iPhone físico.
 
-Detalhes nas seções 9.42 a 9.44 do HANDOFF.
+Detalhes nas seções 9.42 a 9.45 do HANDOFF.
+
+### 30/11/2026 — controles e jogos
+
+- [x] Girar a câmera arrastando pelo cenário, inclusive durante o jogo da cozinha.
+- [x] Refazer a apresentação da cozinha, simplificar as comandas e permitir jogar o modo clássico.
+- [x] Corrigir os gestos, o enquadramento e o tempo de reação da corrida de pular.

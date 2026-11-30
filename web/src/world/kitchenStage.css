@@ -1,0 +1,57 @@
+.kitchen-board {
+  color: #2d4038;
+  background: #f4ede1;
+  border: 1px solid #d8ccba;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.kitchen-viewport {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: clamp(230px, min(74vw, 41svh), 520px);
+  background: #ece0cd;
+  touch-action: none;
+  cursor: grab;
+}
+.kitchen-viewport:active { cursor: grabbing; }
+.kitchen-viewport > canvas { display: block; width: 100%; height: 100%; outline-offset: -3px; }
+.kitchen-board-wide .kitchen-viewport { height: clamp(240px, 52svh, 670px); }
+.kitchen-loading { position: absolute; inset: 45% 0 auto; text-align: center; font-weight: 600; }
+.kitchen-pins { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.kitchen-pin {
+  position: absolute;
+  left: 0; top: 0;
+  transform: translate(-50%, -50%);
+  visibility: hidden;
+  pointer-events: auto;
+  min-height: 0; min-width: 0;
+  padding: 2px 5px;
+  border: 1px solid #e4d8bc;
+  border-radius: 5px;
+  background: #fff9eefd;
+  color: #303e36;
+  box-shadow: 0 1px 3px #30271c30;
+  font: 600 clamp(10px, 2.65vw, 13px)/1.15 system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: none;
+}
+.kitchen-pin[data-guide] { background: #174e3f; border-color: #e7f2c4; color: white; box-shadow: 0 0 0 2px #b3cc73; }
+.kitchen-meter { display: block; height: 3px; border-radius: 5px; overflow: hidden; background: #a79d8a; margin-top: 2px; }
+.kitchen-meter[hidden], .kitchen-pin[hidden] { display: none; }
+.kitchen-meter > i { display: block; height: 100%; transform-origin: left; background: #56bc93; }
+.kitchen-pin[data-phase="queimando"] .kitchen-meter > i { background: #eb864d; }
+.kitchen-view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 7px; background: #faf5ec; }
+.kitchen-view-tools button {
+  color: #30493f; background: transparent; border: 0; border-radius: 8px;
+  box-shadow: none; padding: 5px 9px;
+  cursor: pointer; min-height: 34px; min-width: 38px; font: 600 12px/1.1 system-ui,sans-serif;
+}
+.kitchen-view-tools button:first-child, .kitchen-view-tools button:nth-child(2) { font-size: 18px; }
+.kitchen-view-tools button:only-child { font-size: 12px; }
+.kitchen-view-tools button:last-child { margin-left: auto; }
+.kitchen-view-tools button:hover, .kitchen-view-tools button:focus-visible { background: #e9e7d9; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .kitchen-viewport, .kitchen-board-wide .kitchen-viewport { height: clamp(146px, 48svh, 245px); }
+}
