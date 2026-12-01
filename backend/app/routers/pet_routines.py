@@ -1,4 +1,3 @@
-from datetime import timedelta
 from typing import Literal
 from uuid import uuid4
 
@@ -115,7 +114,7 @@ def start(payload: StartIn, user: User = Depends(current_user), db: Session = De
                          item_code=payload.item_code, col=payload.col, row=payload.row,
                          action=payload.action, started_by=user.id, status="active",
                          approach_col=target["approach_col"], approach_row=target["approach_row"],
-                         started_at=now, ends_at=now + timedelta(seconds=ROUTINES[payload.action].seconds),
+                         started_at=now, ends_at=now,
                          companion=target["companion"])
     db.add(session)
     db.flush()
@@ -168,8 +167,6 @@ def complete(session_id: str, user: User = Depends(current_user), db: Session = 
     if target is None or (pet.room_code or "sala") != room.code:
         run.status = "interrupted"
     else:
-        if now < run.ends_at:
-            raise HTTPException(409, "A atividade ainda está acontecendo.")
         changes = dict(ROUTINES[run.action].effect)
         together = bool(run.companion and run.companion == target["companion"])
         if together:

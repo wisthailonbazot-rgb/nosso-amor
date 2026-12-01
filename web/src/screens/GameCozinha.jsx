@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { api } from '../api'
 import Icon from '../components/Icon'
-import { pararMusica, prepararEfeitos, tocarMusica } from '../jogoAudio'
+import { pararEfeitos } from '../jogoAudio'
+import { gestoDoParceiro } from '../somCozinha.js'
+import { useSomJogo } from '../useSomJogo'
 import { desenharCozinha, estacaoNoPonto, medidas, pontoDaEstacao, pontosDosRotulos } from '../render/cozinha'
 import { Painter } from '../render/pixel'
 import KitchenStage from '../world/KitchenStage'
@@ -58,12 +60,12 @@ const NOMES = {
 }
 
 const AVISOS = {
-  picou: 'cozinha-picar',
-  cozinhou: 'cozinha-panela',
-  queimou: 'cozinha-queimou',
-  lavou: 'cozinha-lavar',
-  perdeu: 'cozinha-errado',
-  fim: 'cozinha-fim',
+  picou: 'pronto',
+  cozinhou: 'pronto',
+  queimou: 'queimou',
+  lavou: 'prato',
+  sujou: 'largar',
+  perdeu: 'errado',
 }
 
 export default function GameCozinha({ telaCheia = false }) {
@@ -88,7 +90,8 @@ export default function GameCozinha({ telaCheia = false }) {
   const ocupado = useRef(false)
   const leitura = useRef(0)
   const tentarDeNovo = useRef(null)
-  const anunciado = useRef(new Set())
+  const som = useSomJogo('cozinha')
+  const montada = useRef(false)
 
   /**
    * Quanto o relógio deste celular está atrasado (ou adiantado) em relação ao do
@@ -99,13 +102,35 @@ export default function GameCozinha({ telaCheia = false }) {
 
   const aplicar = useCallback((nova) => {
     const anterior = atual.current
-    if (nova && anterior?.id === nova.id && anterior.agora_ms > nova.agora_ms) return
+    if (!montada.current) return
+    if (anterior && nova && (nova.id < anterior.id ||
+        (anterior.id === nova.id && anterior.agora_ms > nova.agora_ms))) return
+    if (anterior && anterior.id !== nova?.id) pararEfeitos('cozinha')
+    if (nova && anterior?.id === nova.id && !anterior.acabou) {
+      if (nova.acabou) {
+        pararEfeitos('cozinha')
+        som('fim')
+      } else {
+        const gesto = gestoDoParceiro(anterior, nova)
+        if (gesto) {
+          const parceiro = nova.cozinheiros[nova.meu_lado === 'p1' ? 'p2' : 'p1']
+          som(gesto, Math.max(0, parceiro.chega_ms - nova.agora_ms))
+        }
+        const mesmosAvisos = nova.agora_ms === anterior.agora_ms &&
+          JSON.stringify(nova.avisos) === JSON.stringify(anterior.avisos)
+        if (!mesmosAvisos) {
+          for (const aviso of nova.avisos || []) {
+            if (AVISOS[aviso.tipo]) som(AVISOS[aviso.tipo])
+          }
+        }
+      }
+    }
     leitura.current++
     clearTimeout(tentarDeNovo.current)
     if (nova) desvio.current = nova.agora_ms - Date.now()
     atual.current = nova
     setVista(nova)
-  }, [])
+  }, [som])
 
   const buscar = useCallback(async function ler() {
     const pedido = ++leitura.current
@@ -125,11 +150,12 @@ export default function GameCozinha({ telaCheia = false }) {
   }, [aplicar])
 
   useEffect(() => {
-    prepararEfeitos('cozinha-')
+    montada.current = true
     buscar()
     const off = subscribe('game', (d) => { if (d?.jogo === 'cozinha') buscar() })
     const offVolta = subscribe('resumed', () => buscar())
     return () => {
+      montada.current = false
       off()
       offVolta()
       leitura.current++
@@ -159,27 +185,6 @@ export default function GameCozinha({ telaCheia = false }) {
     return () => clearTimeout(timer)
   }, [vista, buscar, agoraServidor])
 
-  // ------------------------------------------------------------------ o som
-  useEffect(() => {
-    for (const a of vista?.avisos || []) {
-      const som = AVISOS[a.tipo]
-      if (som) window.casalSound?.(som)
-    }
-  }, [vista])
-
-  const jogando = !!vista && !vista.acabou
-  useEffect(() => {
-    if (jogando) tocarMusica('cozinha')
-    else pararMusica()
-  }, [jogando])
-  useEffect(() => pararMusica, [])
-
-  useEffect(() => {
-    if (!vista?.acabou || anunciado.current.has(vista.id)) return
-    anunciado.current.add(vista.id)
-    window.casalSound?.('cozinha-fim')
-  }, [vista?.acabou, vista?.id])
-
   // -------------------------------------------------------------- o comando
   async function mandar(lado, estacaoId) {
     if (ocupado.current) return
@@ -187,18 +192,21 @@ export default function GameCozinha({ telaCheia = false }) {
     try {
       const r = await api.post(`/api/games/cozinha/${vista.id}/acao`, { lado, estacao: estacaoId })
       aplicar(r.partida)
-      if (r.partida.recusado) setAviso({ tipo: 'warn', texto: r.partida.recusado })
-      else {
+      if (!montada.current || atual.current?.id !== vista.id || atual.current.acabou) return
+      if (r.partida.recusado) {
+        setAviso({ tipo: 'warn', texto: r.partida.recusado })
+        som('errado')
+      } else {
+        const resultado = r.partida.resultado
         setAviso(null)
-        const som = r.partida.resultado?.som
-        if (som === 'entregue') {
-          setAviso({ tipo: 'ok', texto: `+${r.partida.resultado.pontos} pontos!` })
-          window.casalSound?.('cozinha-entregue')
-        } else if (som === 'errado') {
+        if (resultado?.som === 'entregue') {
+          setAviso({ tipo: 'ok', texto: `+${resultado.pontos} pontos!` })
+        } else if (resultado?.som === 'errado') {
           setAviso({ tipo: 'warn', texto: 'Ninguém pediu isso…' })
-          window.casalSound?.('cozinha-errado')
-        } else if (som) {
-          window.casalSound?.(`cozinha-${som === 'largar' || som === 'montar' ? 'pegar' : som}`)
+        }
+        if (resultado?.som) {
+          const espera = (resultado.chega_ms ?? agoraServidor()) - agoraServidor()
+          som(resultado.som, Math.max(0, espera))
         }
       }
     } catch (e) {
@@ -206,8 +214,9 @@ export default function GameCozinha({ telaCheia = false }) {
       // próximo toque, e num jogo de três minutos ninguém vai parar pra ler um
       // erro vermelho — vai tocar de novo, que é a resposta certa mesmo.
       setAviso({ tipo: 'warn', texto: 'Não foi dessa vez — toque de novo' })
+    } finally {
+      ocupado.current = false
     }
-    ocupado.current = false
   }
 
   /**

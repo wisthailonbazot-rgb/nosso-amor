@@ -46,7 +46,16 @@ test('Órbita com entrada nativa em WebGL', {timeout:180000,skip:!executablePath
     if(name==='shop')await page.getByRole('button',{name:'Girar móvel à direita'}).waitFor()
     if(name==='garden')await page.getByRole('button',{name:'Ver de perto'}).waitFor()
     const canvas=page.locator('canvas').first(),r=await canvas.boundingBox()
-    const start={x:r.x+r.width*.23,y:r.y+r.height*.31}
+    let start={x:r.x+r.width*.23,y:r.y+r.height*.31}
+    if(name==='city'){
+      // Begin on an actionable target so a stray tap on release would select the market.
+      const marker=page.locator('button[data-place="mercado"]')
+      start=await marker.evaluate(el=>{
+        const r=el.getBoundingClientRect()
+        return {x:r.left+r.width/2,y:r.top+r.height/2}
+      })
+      assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('button')?.dataset.place,start),'mercado')
+    }
     const sample=()=>page.evaluate(()=>orbitTest.sample())
     const events=()=>page.evaluate(()=>orbitTest.events)
     const touch=await page.context().newCDPSession(page)
@@ -104,14 +113,17 @@ test('Órbita com entrada nativa em WebGL', {timeout:180000,skip:!executablePath
         await page.getByRole('button',{name:'Girar vista à direita'}).click()
         assert.ok(Math.abs(angle(previous.yaw,(await sample()).yaw)-Math.PI/2)<.001)
       }else{
-        // The back corner of the old picking box is empty sky above the hip roof.
+        assert.deepEqual(await events(),[],'arrastos e pinça não selecionam estabelecimentos')
+        // The old picking box extends above the house roof. The street behind it is visible.
         const corner=await page.evaluate(()=>orbitTest.project(6.51,2.52,2.29))
         await page.touchscreen.tap(corner.x,corner.y)
-        assert.equal(await page.getByRole('status').filter({hasText:'Indo para Nossa casa'}).count(),0)
+        const afterCorner=await events()
+        assert.ok(!afterCorner.includes('casa'),'a área acima do telhado não seleciona a casa')
         // Tap the water tank on top of the market at the new camera angle.
         const p=await page.evaluate(()=>orbitTest.project(15.49,2.9,14.59))
         await page.touchscreen.tap(p.x,p.y)
-        await page.getByRole('status').filter({hasText:'Indo para Shopping do Coração'}).waitFor()
+        assert.deepEqual(await events(),[...afterCorner,'mercado'],'o toque simples no mercado seleciona exatamente um estabelecimento')
+        assert.equal(await page.locator('button[data-place="mercado"]').getAttribute('aria-pressed'),'true')
         await page.getByRole('button',{name:'Ver bairro'}).click()
         assert.ok(angle(before.yaw,(await sample()).yaw)<.001)
       }

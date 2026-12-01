@@ -102,12 +102,6 @@ class RoutineTests(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
 
-    def make_due(self, run):
-        with self.sessions.begin() as db:
-            session = db.get(PetRoutine, run["id"])
-            session.started_at -= timedelta(seconds=30)
-            session.ends_at -= timedelta(seconds=30)
-
     def test_real_targets_early_finish_and_replay(self):
         self.own("caminha_pet", "comedouro")
         draft = self.corner("rest")
@@ -121,8 +115,9 @@ class RoutineTests(unittest.TestCase):
         self.assertEqual(self.read(pet=2)["current"]["id"], run["id"])
         self.assertEqual(self.client.get(BASE, params={"room_code": "sala"}, headers=self.headers[1]).json()["active"], [run])
         path = BASE + "/" + run["id"] + "/complete"
-        self.assertEqual(self.client.post(path).status_code, 409)
-        self.make_due(run)
+        # Uma sessão aberta antes da atualização pode conservar o antigo prazo.
+        with self.sessions.begin() as db:
+            db.get(PetRoutine, run["id"]).ends_at += timedelta(hours=1)
         with patch.object(api, "publish") as broadcasts:
             responses = self.race([("POST", path, None)] * 2)
             self.assertEqual([r.status_code for r in responses], [200, 200])
@@ -142,7 +137,6 @@ class RoutineTests(unittest.TestCase):
 
     def test_two_processes_apply_once(self):
         run = self.start("company")
-        self.make_due(run)
         ctx = multiprocessing.get_context("spawn")
         barrier, queue = ctx.Barrier(2), ctx.Queue()
         url = self.engine.url.render_as_string(hide_password=False)
@@ -218,7 +212,6 @@ class RoutineTests(unittest.TestCase):
             self.client.post(BASE + "/corner", json=self.corner(action)).raise_for_status()
         for action in ("rest", "rest", "company", "train"):
             run = self.start(action)
-            self.make_due(run)
             self.client.post(BASE + "/" + run["id"] + "/complete", headers=self.headers[1]).raise_for_status()
         self.assertEqual(self.read()["progress"], {"actions": {"rest": 2, "train": 1, "company": 1},
                                                     "bond": 10, "distinct": 3, "goal": 3, "achieved": True})
@@ -273,7 +266,6 @@ class RoutineTests(unittest.TestCase):
 
     def test_cancel_due_and_compete_with_completion(self):
         run = self.start("company")
-        self.make_due(run)
         path = BASE + "/" + run["id"]
         cancelled = self.client.post(path + "/cancel", headers=self.headers[1]).json()
         self.assertEqual(cancelled["status"], "interrupted")
@@ -281,7 +273,6 @@ class RoutineTests(unittest.TestCase):
         self.assertEqual(self.client.post(path + "/complete").json(), cancelled)
         self.assertEqual(self.read()["progress"]["bond"], 0)
         next_run = self.start("company")
-        self.make_due(next_run)
         path = BASE + "/" + next_run["id"]
         with patch.object(api, "publish") as broadcast:
             res = self.race([("POST", path + "/cancel", None), ("POST", path + "/complete", None)])
@@ -322,7 +313,6 @@ class RoutineTests(unittest.TestCase):
         self.assertEqual(self.client.post(BASE + "/start", json=basic).status_code, 409)
         door["kind"] = "window"
         save(ring)
-        self.make_due(run)
         path = BASE + "/" + run["id"] + "/complete"
         self.assertEqual(self.client.post(path).json()["status"], "interrupted")
         self.assertEqual(self.client.post(path).json()["effect"], {})
@@ -356,7 +346,6 @@ class RoutineTests(unittest.TestCase):
         # Retirar a peça complementar deixa o descanso válido, sem bônus.
         self.client.put("/api/house/room/sala/layout", json={"revision": saved["revision"],
                         "items": [i for i in saved["items"] if i["code"] != "house_comedouro"]}).raise_for_status()
-        self.make_due(run)
         done = self.client.post(BASE + "/" + run["id"] + "/complete").json()
         self.assertEqual(done["effect"], {"applied": {"energy": 8}, "bond": 3, "corner_bonus": False})
 

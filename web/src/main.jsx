@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { registerServiceWorker } from './push'
 import { installSounds } from './sound'
 import './styles.css'
+import './worldTheme.css'
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

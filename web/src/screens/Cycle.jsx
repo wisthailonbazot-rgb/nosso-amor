@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api } from '../api'
-import { subscribe } from '../store'
+import { api, getToken } from '../api'
+import { subscribe, useStore } from '../store'
 import Icon from '../components/Icon'
-import { addDays, parts, prettyDay, relativeDay, today, toDayString, toLocalDate } from '../lib/dates'
+import { addDays, parts, prettyDay, today, toDayString, toLocalDate } from '../lib/dates'
 
 const DIAS_CURTOS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 const MESES = [
@@ -27,11 +27,10 @@ function monthRange(day) {
   return [first, last]
 }
 
-function Calendario({ dias, mes, onMes, onDia, selecionado }) {
+function Calendario({ dias, mes, hoje, onMes, escolherMes, onDia, selecionado, podeAbrir }) {
   const p = parts(mes)
   // quantos espaços vazios antes do dia 1, pra alinhar na coluna certa
   const primeiroDiaSemana = toLocalDate(`${p.y}-${String(p.m).padStart(2, '0')}-01`).getDay()
-  const hoje = today()
 
   return (
     <div className="card">
@@ -52,6 +51,11 @@ function Calendario({ dias, mes, onMes, onDia, selecionado }) {
         </button>
       </div>
 
+      <label className="field">
+        <span>Ir para o mês</span>
+        <input type="month" value={mes.slice(0, 7)}
+          onChange={e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) escolherMes(e.target.value + '-01') }} />
+      </label>
       <div className="cal-grid">
         {DIAS_CURTOS.map((d, i) => (
           <div key={i} className="cal-head">
@@ -71,9 +75,10 @@ function Calendario({ dias, mes, onMes, onDia, selecionado }) {
           if (dia.day === hoje) classes.push('m-hoje')
           if (dia.day === selecionado) classes.push('m-escolhido')
           return (
-            <button key={dia.day} className={classes.join(' ')} onClick={() => onDia(dia.day)}>
+            <button key={dia.day} className={classes.join(' ')} onClick={() => onDia(dia.day)}
+              aria-label={prettyDay(dia.day)} aria-pressed={dia.day === selecionado} disabled={!podeAbrir(dia)}>
               {parts(dia.day).d}
-              {dia.has_log && <span className="cal-dot" />}
+              {(dia.has_log || dia.flow != null) && <span className="cal-dot" aria-label="Com registro" />}
             </button>
           )
         })}
@@ -97,23 +102,32 @@ function Calendario({ dias, mes, onMes, onDia, selecionado }) {
   )
 }
 
+const DIA_VAZIO = { flow: 'none', symptoms: [], mood: '', energy: null, notes: '' }
+const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
 function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
   const [log, setLog] = useState(null)
+  const [original, setOriginal] = useState(null)
+  const [tentativa, setTentativa] = useState(0)
+  const [conflito, setConflito] = useState(false)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   useEffect(() => {
-    api
-      .get(`/api/cycle/day/${dia}`)
-      .then((r) =>
-        setLog(
-          r.log || { flow: 'none', symptoms: [], mood: '', energy: null, notes: '' }
-        )
-      )
-      .catch((e) => setErro(e.message))
-  }, [dia])
+    const controller = new AbortController()
+    api.get(`/api/cycle/day/${dia}`, { signal: controller.signal }).then(r => {
+      if (controller.signal.aborted) return
+      const registro = r.log || DIA_VAZIO
+      setOriginal(registro)
+      setLog(registro)
+      setConflito(false)
+      setErro('')
+    }).catch(e => { if (!controller.signal.aborted) setErro(e.message) })
+    return () => controller.abort()
+  }, [dia, tentativa])
 
-  if (!log) return null
+  const alteracoes = log && Object.fromEntries(Object.keys(DIA_VAZIO)
+    .filter(k => !igual(log[k], original[k])).map(k => [k, log[k]]))
 
   function alterna(sintoma) {
     setLog((l) => ({
@@ -128,18 +142,18 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
     setSalvando(true)
     setErro('')
     try {
-      await api.put(`/api/cycle/day/${dia}`, {
-        flow: log.flow,
-        symptoms: log.symptoms,
-        mood: log.mood,
-        energy: log.energy,
-        notes: log.notes,
-      })
-      aoSalvar()
+      const endpoint = `/api/cycle/day/${dia}`
+      const expected = Object.fromEntries(Object.keys(alteracoes).map(k => [k, original[k]]))
+      const resposta = await api.put(endpoint, {...alteracoes, expected})
+      setOriginal(resposta.log)
+      setLog(resposta.log)
+      aoSalvar(dia)
     } catch (e) {
-      setErro(e.message)
+      setConflito(e.status === 409)
+      setErro(e.status === 409 ? 'Esse campo mudou em outra edição. Seu rascunho continua aqui.' : e.message)
+    } finally {
+      setSalvando(false)
     }
-    setSalvando(false)
   }
 
   return (
@@ -151,13 +165,20 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
         </button>
       </div>
 
-      {erro && <div className="alert alert-error">{erro}</div>}
+      {erro && <div className="alert alert-error" role="alert">{erro}
+        {(!log || conflito) && <button onClick={() => setTentativa(v => v + 1)}>
+          {conflito ? 'Recarregar registro' : 'Tentar novamente'}
+        </button>}
+      </div>}
+      {!log && !erro && <p role="status">Carregando registro…</p>}
+      {log && <fieldset disabled={salvando} style={{border: 0, margin: 0, padding: 0}}>
 
       <p className="card-title">Fluxo</p>
       <div className="row wrap" style={{ gap: 7 }}>
         {opcoes.flow.map((f) => (
           <button
             key={f.code}
+            aria-pressed={log.flow === f.code}
             className={log.flow === f.code ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
             onClick={() => setLog({ ...log, flow: f.code })}
           >
@@ -173,6 +194,7 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
         {opcoes.moods.map((m) => (
           <button
             key={m}
+            aria-pressed={log.mood === m}
             className={log.mood === m ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
             onClick={() => setLog({ ...log, mood: log.mood === m ? '' : m })}
           >
@@ -189,6 +211,7 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
           <button
             key={n}
             className={log.energy === n ? 'btn-accent btn-sm' : 'btn-ghost btn-sm'}
+            aria-pressed={log.energy === n}
             onClick={() => setLog({ ...log, energy: log.energy === n ? null : n })}
             style={{ flex: 1 }}
           >
@@ -204,6 +227,7 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
         {opcoes.symptoms.map((s) => (
           <button
             key={s}
+            aria-pressed={log.symptoms.includes(s)}
             className={log.symptoms.includes(s) ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
             onClick={() => alterna(s)}
           >
@@ -216,79 +240,211 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
         <span>Anotação</span>
         <textarea
           rows={3}
+          maxLength={2000}
           value={log.notes || ''}
           onChange={(e) => setLog({ ...log, notes: e.target.value })}
           placeholder="alguma coisa que você queira lembrar"
         />
       </label>
 
-      <button className="btn-primary btn-block" onClick={salvar} disabled={salvando}>
+      <button className="btn-primary btn-block" onClick={salvar} disabled={salvando || conflito || !Object.keys(alteracoes).length}>
         Salvar o dia
       </button>
+      </fieldset>}
     </div>
   )
+}
+
+function PeriodoNoDia({ dia, revisao, ocupado, mudar }) {
+  const [periodo, setPeriodo] = useState(undefined)
+  const [erro, setErro] = useState('')
+  const [tentativa, tentar] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setPeriodo(undefined)
+    setErro('')
+    api.get(`/api/cycle/periods?before=${addDays(dia, 1)}&limit=1`, {signal: controller.signal})
+      .then(r => { if (!controller.signal.aborted) setPeriodo(r.items[0] || null) })
+      .catch(e => { if (!controller.signal.aborted) setErro(e.message) })
+    return () => controller.abort()
+  }, [dia, revisao, tentativa])
+  if (erro) return <div role="alert" className="alert alert-error">{erro}{' '}
+    <button onClick={() => tentar(v => v + 1)}>Recarregar período</button></div>
+  if (periodo === undefined) return null
+  const inicio = periodo?.start_day
+  const dentro = inicio === dia || (periodo?.end_day && dia <= periodo.end_day)
+  function apagar() {
+    if (window.confirm(`Apagar o período iniciado em ${prettyDay(inicio)}? As anotações dos dias serão mantidas.`)) {
+      mudar(periodo, 'Período apagado.', true)
+    }
+  }
+  return <section className="card" aria-label="Período no dia escolhido">
+    <strong>Menstruação em {prettyDay(dia)}</strong>
+    {periodo && <p>Início em {prettyDay(inicio)} · {periodo.end_day ? 'fim em ' + prettyDay(periodo.end_day) : 'sem fim registrado'}</p>}
+    <div className="row wrap">
+      {!dentro && <button className="btn-ghost" disabled={ocupado}
+        onClick={() => mudar({start_day: dia}, 'Início registrado.')}>Marcar início neste dia</button>}
+      {periodo && periodo.end_day !== dia && <button className="btn-ghost" disabled={ocupado}
+        onClick={() => mudar({start_day: inicio, end_day: dia}, 'Fim da menstruação registrado.')}>Definir fim neste dia</button>}
+      {(dentro || (periodo && !periodo.end_day)) && <button className="btn-plain" disabled={ocupado} onClick={apagar}>Apagar período</button>}
+    </div>
+  </section>
+}
+
+function DiaCompartilhado({dia, opcoes, registroDeHoje}) {
+  const [log, setLog] = useState(null)
+  const [erro, setErro] = useState('')
+  const [tentativa, tentar] = useState(0)
+  useEffect(() => {
+    if (registroDeHoje !== undefined) return
+    const controller = new AbortController()
+    api.get('/api/cycle/day/' + dia, {signal: controller.signal}).then(r => {
+      if (!controller.signal.aborted) { setLog(r.log); setErro('') }
+    }).catch(e => { if (!controller.signal.aborted) { setLog(null); setErro(e.message) } })
+    return () => controller.abort()
+  }, [dia, tentativa, registroDeHoje])
+  if (erro) return <div role="alert" className="alert alert-error">{erro}{' '}
+    <button onClick={() => tentar(v => v + 1)}>Recarregar dia</button></div>
+  const registro = registroDeHoje ?? log
+  if (!registro) return null
+  return <div className="card">
+    <strong>{prettyDay(dia)}</strong>
+    <p>Fluxo: {opcoes.flow.find(f => f.code === registro.flow)?.label}</p>
+    {registro.mood && <p>Humor: {registro.mood}</p>}
+    {registro.energy != null && <p>Energia: {registro.energy}</p>}
+    {registro.symptoms?.length > 0 && <p>Sintomas: {registro.symptoms.join(', ')}</p>}
+    {registro.notes && <p>{registro.notes}</p>}
+  </div>
 }
 
 export default function Cycle() {
   const [dados, setDados] = useState(null)
   const [cal, setCal] = useState(null)
-  const [mes, setMes] = useState(() => today())
+  const [mesEscolhido, setMes] = useState(null)
+  const share = useStore(s => s.cyclePrivacy?.share)
+  const verificacao = useRef(null)
+  const hoje = dados?.today || today()
+  const mes = mesEscolhido || hoje
   const [dia, setDia] = useState(null)
   const [status, setStatus] = useState(null)
+  const [erroCarga, setErroCarga] = useState('')
+  const [periodos, setPeriodos] = useState(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [revisao, setRevisao] = useState(0)
   const [verFontes, setVerFontes] = useState(false)
 
-  const carregar = useCallback(async () => {
-    const visao = await api.get('/api/cycle')
-    setDados(visao)
-    if (visao.available) {
-      const [de, ate] = monthRange(mes)
-      setCal(await api.get(`/api/cycle/calendar?start=${de}&end=${ate}`))
-    }
-  }, [mes])
+  const carregar = useCallback(() => setRevisao(v => v + 1), [])
 
   useEffect(() => {
-    carregar().catch((e) => setStatus({ kind: 'error', text: e.message }))
-    return subscribe('cycle', () => carregar().catch(() => {}))
+    function invalidarLeitura() {
+      if (!useStore.getState().user?.tracks_cycle) {
+        setDados(null)
+        setCal(null)
+        setDia(null)
+      }
+    }
+    const off = subscribe('cycle', evento => {
+      if (evento?.reason === 'privacy') invalidarLeitura()
+      carregar()
+    })
+    const offResume = subscribe('resumed', () => { invalidarLeitura(); carregar() })
+    return () => { off(); offResume() }
   }, [carregar])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    const {signal} = controller
+    async function ler() {
+      const visao = await api.get('/api/cycle', {signal})
+      if (signal.aborted) return
+      setDados(visao)
+      if (!visao.available) {
+        setDia(null)
+        setCal(null)
+        setPeriodos(null)
+      } else {
+        if (!visao.is_owner && visao.privacy !== useStore.getState().cyclePrivacy?.share) {
+          setCal(null)
+          setDia(null)
+          const token = getToken()
+          if (!verificacao.current || verificacao.current.token !== token) {
+            const promise = useStore.getState().refreshMe().finally(() => {
+              if (verificacao.current?.promise === promise) verificacao.current = null
+            })
+            verificacao.current = {token, promise}
+          }
+          await verificacao.current.promise
+          if (signal.aborted || token !== getToken()) return
+          if (visao.privacy !== useStore.getState().cyclePrivacy?.share) {
+            throw new Error('O compartilhamento mudou durante a consulta. Confira novamente.')
+          }
+          // A atualização do store inicia outra leitura com a preferência confirmada.
+          if (share !== visao.privacy) return
+        }
+        const mesLido = mesEscolhido || visao.today || today()
+        const [de, ate] = monthRange(mesLido)
+        const [calendario, periodos] = await Promise.all([
+          api.get(`/api/cycle/calendar?start=${de}&end=${ate}`, {signal}),
+          visao.is_owner ? api.get('/api/cycle/periods', {signal}) : null,
+        ])
+        if (signal.aborted) return
+        setCal({...calendario, mes: mesLido})
+        setPeriodos(periodos?.items ?? null)
+      }
+      setErroCarga('')
+    }
+    ler().catch(e => {
+      if (signal.aborted) return
+      setErroCarga(e.message)
+      setCal(null)
+      setPeriodos(null)
+      setDados(anterior => anterior?.is_owner ? anterior : null)
+    })
+    return () => controller.abort()
+  }, [mesEscolhido, revisao, share])
+
   function mudarMes(delta) {
-    const p = parts(mes)
-    const d = new Date(p.y, p.m - 1 + delta, 1, 12)
-    setMes(toDayString(d))
+    setMes(anterior => {
+      const p = parts(anterior || hoje)
+      return toDayString(new Date(p.y, p.m - 1 + delta, 1, 12))
+    })
     setDia(null)
   }
 
-  async function registrarInicio() {
+  async function mudarPeriodo(periodo, mensagem, apagar = false) {
+    setOcupado(true)
     setStatus(null)
     try {
-      await api.post('/api/cycle/period', { start_day: today() })
-      setStatus({ kind: 'ok', text: 'Registrado. A previsão já se ajustou.' })
-      await carregar()
+      if (apagar) await api.del('/api/cycle/period/' + periodo.start_day)
+      else await api.post('/api/cycle/period', periodo)
+      setPeriodos(null)
+      setStatus({ kind: 'ok', text: mensagem })
+      carregar()
     } catch (e) {
       setStatus({ kind: 'error', text: e.message })
-    }
-  }
-
-  async function encerrar() {
-    setStatus(null)
-    try {
-      await api.post('/api/cycle/period', {
-        start_day: dados.last_period_start,
-        end_day: today(),
-      })
-      setStatus({ kind: 'ok', text: 'Fim da menstruação registrado.' })
-      await carregar()
-    } catch (e) {
-      setStatus({ kind: 'error', text: e.message })
-    }
+      carregar()
+    } finally { setOcupado(false) }
   }
 
   async function mudarPrivacidade(share) {
-    await api.put('/api/cycle/privacy', { share })
-    await carregar()
+    const token = getToken()
+    setOcupado(true)
+    setStatus(null)
+    try {
+      const confirmado = await api.put('/api/cycle/privacy', { share })
+      if (getToken() !== token) return
+      useStore.getState().setCyclePrivacy(confirmado.share)
+      setDados(visao => visao && {...visao, privacy: confirmado.share})
+      carregar()
+    } catch (e) {
+      setStatus({kind: 'error', text: e.message})
+    } finally { setOcupado(false) }
   }
 
+  const falha = erroCarga && <div role="alert" className="alert alert-error">{erroCarga}{' '}
+    <button onClick={carregar}>Tentar novamente</button></div>
   if (!dados) {
+    if (falha) return <><h1 className="screen-title">Ciclo</h1>{falha}</>
     return (
       <div className="full-center">
         <div className="spinner" />
@@ -305,15 +461,23 @@ export default function Cycle() {
     )
   }
 
+  if (!dados.is_owner && (!['resumo', 'completo'].includes(share) || share !== dados.privacy)) {
+    return <><h1 className="screen-title">Ciclo</h1><div className="card center muted">
+      {share === 'nada' ? 'O ciclo está privado.' : 'Atualizando compartilhamento…'}
+    </div>{falha}</>
+  }
   const conf = CONFIANCA[dados.confidence] || CONFIANCA['sem dados']
-  const emMenstruacao = dados.phase.code === 'menstrual'
+  const dias = cal?.mes === mes && cal.privacy === dados.privacy && cal.is_owner === dados.is_owner ? cal.days : []
+  const completo = !dados.is_owner && dados.privacy === 'completo'
+  const diaCompartilhado = completo && dias.some(item => item.day === dia && item.has_log)
 
   return (
     <>
       <h1 className="screen-title">Ciclo</h1>
 
+      {falha}
       {status && (
-        <div className={`alert alert-${status.kind === 'ok' ? 'ok' : 'error'}`}>{status.text}</div>
+        <div role={status.kind === 'ok' ? 'status' : 'alert'} className={`alert alert-${status.kind === 'ok' ? 'ok' : 'error'}`}>{status.text}</div>
       )}
 
       {/* ------------------------------------------------ fase atual */}
@@ -402,11 +566,13 @@ export default function Cycle() {
       {/* ------------------------------------------------ botões da dona */}
       {dados.is_owner && (
         <div className="row" style={{ gap: 8, marginBottom: 14 }}>
-          <button className="btn-primary grow" onClick={registrarInicio}>
+          <button className="btn-primary grow" onClick={() => mudarPeriodo({start_day: hoje}, 'Registrado. A previsão já se ajustou.')}
+            disabled={ocupado || !periodos || periodos[0]?.start_day === hoje}>
             <Icon name="flower" size={17} /> Começou hoje
           </button>
-          {emMenstruacao && (
-            <button className="btn-ghost" onClick={encerrar}>
+          {periodos?.[0] && !periodos[0].end_day && (
+            <button className="btn-ghost" disabled={ocupado} onClick={() => mudarPeriodo(
+              {start_day: periodos[0].start_day, end_day: hoje}, 'Fim da menstruação registrado.')}>
               Acabou
             </button>
           )}
@@ -414,27 +580,34 @@ export default function Cycle() {
       )}
 
       {/* ------------------------------------------------ calendário */}
-      {cal && (
-        <Calendario
-          dias={cal.days}
-          mes={mes}
-          onMes={mudarMes}
-          onDia={(d) => setDia(d === dia ? null : d)}
-          selecionado={dia}
-        />
-      )}
+      <Calendario
+        dias={dias}
+        podeAbrir={item => dados.is_owner ? item.day <= hoje :
+          completo && item.has_log}
+        mes={mes}
+        hoje={hoje}
+        escolherMes={novo => { setMes(novo); setDia(null) }}
+        onMes={mudarMes}
+        onDia={(d) => setDia(d === dia ? null : d)}
+        selecionado={dia}
+      />
 
       {dia && dados.is_owner && (
         <RegistroDoDia
+          key={dia}
           dia={dia}
           opcoes={dados.options}
-          aoSalvar={() => {
-            setStatus({ kind: 'ok', text: 'Anotado.' })
+          aoSalvar={data => {
+            setStatus({ kind: 'ok', text: `Registro de ${prettyDay(data)} salvo.` })
             carregar()
           }}
           aoFechar={() => setDia(null)}
         />
       )}
+
+      {dados.is_owner && dia && <PeriodoNoDia key={'periodo-' + dia} dia={dia} revisao={revisao} ocupado={ocupado} mudar={mudarPeriodo}/>}
+      {diaCompartilhado && <DiaCompartilhado key={dia} dia={dia} opcoes={dados.options}
+        registroDeHoje={dia === hoje ? dados.today_log : undefined}/>}
 
       {/* ------------------------------------------------ privacidade */}
       {dados.is_owner && (
@@ -448,6 +621,8 @@ export default function Cycle() {
             ].map(([code, titulo, texto]) => (
               <button
                 key={code}
+                disabled={ocupado || dados.privacy === code}
+                aria-pressed={dados.privacy === code}
                 className={dados.privacy === code ? 'btn-primary' : 'btn-ghost'}
                 onClick={() => mudarPrivacidade(code)}
                 style={{ flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', gap: 2 }}

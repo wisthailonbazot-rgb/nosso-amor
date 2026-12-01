@@ -1,7 +1,7 @@
 """Contratos de passeio e busca para um casal em dois aparelhos."""
 
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from unittest.mock import patch
 
 import test_pet_routines as fixtures
@@ -19,24 +19,15 @@ class RecreationTests(unittest.TestCase):
         self.assertEqual(result.status_code, status, result.text)
         return result.json()
 
-    def backdate(self, run, *, leg=False, expired=False):
+    def expire(self, run):
         with self.sessions.begin() as db:
-            session = db.get(PetRecreation, run["id"])
-            if leg:
-                old = session.progress["leg"]
-                arrived = datetime.now(timezone.utc) - timedelta(seconds=1)
-                session.progress = {**session.progress, "leg": {**old, "arrives_at": arrived.isoformat()}}
-            elif expired:
-                session.expires_at -= timedelta(hours=1)
-            else:
-                session.started_at -= timedelta(seconds=10)
+            db.get(PetRecreation, run["id"]).expires_at -= timedelta(hours=1)
 
     def travel(self, run, place, profile=0):
         path = "walk/" + run["id"]
         return self.post(path + "/go", {"place": place, "revision": run["revision"]}, profile)
 
     def arrive(self, run, profile=0):
-        self.backdate(run, leg=True)
         return self.post("walk/" + run["id"] + "/arrive", {"revision": run["revision"]}, profile)
 
     def test_shared_returns_resume_from_either_profile_and_finish_once(self):
@@ -54,7 +45,6 @@ class RecreationTests(unittest.TestCase):
                 self.assertEqual(broadcast.call_count, 1)
             shared = self.client.get("/api/pet/play-session", headers=self.headers[1]).json()["active"]
             self.assertEqual(shared["progress"]["returns"], number)
-        self.backdate(start)
         with patch.object(recreation, "publish") as broadcast:
             args = ("POST", "/api/pet/" + path + "/finish", {"returns": 3})
             first, second = self.race([args, args])
@@ -74,7 +64,6 @@ class RecreationTests(unittest.TestCase):
         responses = self.race(requests)
         self.assertCountEqual([r.status_code for r in responses], [200, 409])
         leg = next(r.json() for r in responses if r.status_code == 200)
-        self.post(path + "/arrive", {"revision": leg["revision"]}, status=409)
         self.post(path + "/arrive", {"revision": 1}, status=409)
         reached = self.arrive(leg, 1)
         self.assertEqual(len(reached["progress"]["visits"]), 1)
@@ -92,7 +81,6 @@ class RecreationTests(unittest.TestCase):
             self.assertEqual(start["progress"]["at"], "casa")
             stop = self.arrive(self.travel(start, "praca"), 1)
             last = self.travel(stop, "casa", 1)
-            self.backdate(last, leg=True)
             with patch.object(recreation, "publish") as broadcast:
                 args = ("POST", "/api/pet/walk/" + start["id"] + "/arrive", {"revision": last["revision"]})
                 a, b = self.race([args, args])
@@ -127,7 +115,7 @@ class RecreationTests(unittest.TestCase):
 
     def test_expired_runs_are_replaced_and_old_actions_do_not_affect_new_pet(self):
         run = self.post("play-session/start", {"pet_id": 1})
-        self.backdate(run, expired=True)
+        self.expire(run)
         self.assertIsNone(self.client.get("/api/pet/play-session").json()["active"])
         self.post("play-session/" + run["id"] + "/return", {"returns": 1}, status=410)
         other = self.post("walk/start", {"pet_id": 1}, 1)

@@ -1787,3 +1787,22 @@ Detalhes nas seções 9.42 a 9.45 do HANDOFF.
 - [x] Girar a câmera arrastando pelo cenário, inclusive durante o jogo da cozinha.
 - [x] Refazer a apresentação da cozinha, simplificar as comandas e permitir jogar o modo clássico.
 - [x] Corrigir os gestos, o enquadramento e o tempo de reação da corrida de pular.
+
+### 01/12/2026 — álbum local de aventuras
+
+- [x] Criar em Momentos um álbum com capa 3D, abertura animada, folhas que viram, escrita, fotos e desenho livre. Abrir uma prévia local para o dono testar antes de qualquer publicação.
+- [x] Restaurar a primeira capa e folhear pelo gesto contínuo, com frente e verso, volta e cancelamento, sem comandos de navegação visíveis.
+- [x] 01/12/2026 — Abrir a capa com um toque, desacelerar a virada, sonorizar as interações do álbum e permitir ditar uma lembrança em português na prévia local.
+
+### 01/12/2026 — casa e cidade como navegação do app
+
+- [x] Entrar pela casa, cuidar do animal pelo cenário, tocar na rua para visitar a cidade e comprar dentro dos prédios.
+- [x] Reformular as telas e substituir os atalhos principais por objetos na escrivaninha e máquinas no fliperama.
+- [x] Sincronizar papel, capa, desenho e edição no álbum. Criar sons próprios por jogo e vinculá-los à ação e ao estado da partida.
+- [x] Disponibilizar uma demonstração em loopback com animais e decoração de exemplo.
+
+### 01/12/2026 — animações dos moradores e falhas no ciclo
+
+- [x] Investigar as pausas e as poses dos animais na casa e no jardim. Medir a cena com os moradores da prévia.
+- [x] Habilitar o ciclo para o perfil Ela na prévia local e sincronizar os atalhos conforme o compartilhamento autorizado.
+- [x] Corrigir troca de mês e dia, edição de períodos passados e gravação concorrente no diário. Conferir histórico e privacidade com os dois perfis.

@@ -76,6 +76,19 @@ def run(engine: Engine) -> list[str]:
             if table.name not in existing_tables:
                 continue  # create_all cuida das novas
             have = {c["name"] for c in inspector.get_columns(table.name)}
+            if table.name == "album_pages":
+                # O esquema anterior não guardava o autor. Nunca atribua uma folha
+                # antiga ao primeiro perfil que a abrir. DDL e backfill são atômicos.
+                if "owner_id" not in have:
+                    conn.exec_driver_sql("ALTER TABLE album_pages ADD COLUMN owner_id INTEGER "
+                                         "REFERENCES users(id) ON DELETE CASCADE")
+                    have.add("owner_id")
+                    applied.append("album_pages.owner_id")
+                if "shared" not in have:
+                    conn.exec_driver_sql("ALTER TABLE album_pages ADD COLUMN shared BOOLEAN NOT NULL DEFAULT FALSE")
+                    have.add("shared")
+                    applied.append("album_pages.shared")
+                conn.exec_driver_sql("UPDATE album_pages SET shared=TRUE WHERE owner_id IS NULL AND shared=FALSE")
             for column in table.columns:
                 if column.name in have:
                     continue

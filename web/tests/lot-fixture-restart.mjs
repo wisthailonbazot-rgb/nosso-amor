@@ -124,6 +124,7 @@ test('interruptores reais na casa e no quintal sobrevivem ao reinício da API e 
           return Object.entries(expected).every(([k, v]) => actual[k] === v)
         }, expected)
       }
+      await page.getByText('Cômodos · Sala',{exact:true}).click()
       await button('Aproximar casa').click()
       await button('Aproximar casa').click()
       await period('Noite')
@@ -135,6 +136,11 @@ test('interruptores reais na casa e no quintal sobrevivem ao reinício da API e 
       }
       await waitState({ room: 'sala', halo: true, flames: true, disc: true, lights: 2, localShadows: false, sunlightShadow: true })
       assert.equal(await toggle('Sala', 'Música').getAttribute('aria-pressed'), 'true')
+      if(restart){
+        const listen=group('Sala').getByRole('button',{name:/Ouvir neste aparelho|Ativar som neste aparelho/})
+        await listen.click()
+        await listen.waitFor({state:'hidden'})
+      }
       const { yaw, coneDepth } = await state()
       await page.waitForFunction(({ yaw, coneDepth }) => {
         const current = window.readFixtureScene()

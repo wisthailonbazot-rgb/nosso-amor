@@ -14,7 +14,6 @@ from .routers import house
 @dataclass(frozen=True)
 class Routine:
     title: str
-    seconds: int
     effect: dict
     anchors: tuple[str, ...] = ()
     companions: tuple[str, ...] = ()
@@ -22,17 +21,17 @@ class Routine:
 
 
 ROUTINES = {
-    "company": Routine("Fazer companhia", 8, {"happiness": 3},
+    "company": Routine("Fazer companhia", {"happiness": 3},
                        requirement="Um espaço livre na sala ou no quintal."),
-    "rest": Routine("Descansar juntos", 18, {"energy": 8},
+    "rest": Routine("Descansar juntos", {"energy": 8},
                     ("house_caminha_pet", "house_almofada_chao", "house_casinha_pet"),
                     ("house_comedouro", "house_planta"),
                     "Coloque uma caminha, almofada de chão ou casinha em um cômodo interno."),
-    "train": Routine("Treinar brincando", 14, {"happiness": 7, "energy": -2},
+    "train": Routine("Treinar brincando", {"happiness": 7, "energy": -2},
                      ("house_caixa_brinquedos", "house_arranhador"),
                      ("house_tapete", "house_almofada_chao"),
                      "Coloque uma caixa de brinquedos ou um arranhador em um cômodo interno."),
-    "forage": Routine("Explorar os aromas", 22, {"happiness": 5, "hunger": 3},
+    "forage": Routine("Explorar os aromas", {"happiness": 5, "hunger": 3},
                       ("house_horta", "house_floreira_lavanda", "house_canteiro_flores"),
                       ("house_banquinho", "house_casa_passarinho"),
                       "Coloque uma horta, floreira ou canteiro no quintal."),
@@ -240,7 +239,7 @@ class Corners:
         elif not candidates and any(i["code"] in routine.anchors for i in self.valid):
             requirement = "Deixe uma lateral livre e um caminho até o móvel. Uma porta pode abrir a passagem."
         return {
-            "action": action, "title": routine.title, "duration": routine.seconds,
+            "action": action, "title": routine.title, "duration": 0,
             "effect": routine.effect, "requirement": requirement,
             "targets": targets[:1] if action == "company" else targets,
             "pieces": [{k: i[k] for k in ("code", "col", "row", "dir")} for i in pieces],

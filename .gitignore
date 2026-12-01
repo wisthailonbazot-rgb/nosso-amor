@@ -1,2 +1,17 @@
-node_modules
-.DS_Store
+# ambiente e dependências
+backend/.venv/
+backend/__pycache__/
+backend/app/__pycache__/
+backend/app/routers/__pycache__/
+web/node_modules/
+
+# gerados
+web/dist/
+backend/app/static/
+backend/casal_local.db
+backend/media/
+backend/_out.txt
+
+# nunca versionar
+.env
+credenciais*

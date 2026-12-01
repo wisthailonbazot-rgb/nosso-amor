@@ -1,49 +1,4 @@
-// Som DE JOGO: os efeitos gravados e a música de fundo.
-//
-// ---------------------------------------------------------------- por que aqui
-//
-// `sound.js` é o bipe de interface: toque, navegação, compra. Ele é sintetizado,
-// nasce e morre em milissegundos e não precisa de nada além do oscilador. O som
-// de jogo é outra coisa e por isso mora noutro arquivo:
-//
-//   - é **gravado**, então tem download, decodificação e cache;
-//   - a música tem **vida**: começa, repete pra sempre, abaixa, para. Nada em
-//     `sound.js` tem ciclo de vida, e enfiar isso lá misturaria as duas coisas.
-//
-// ------------------------------------------------------- por que gravado, e
-//                                                          por que a música não
-//
-// A regra que este projeto aprendeu com o miado do gato (ver `petAudio.js`, e a
-// seção 9.13 do HANDOFF) é a mesma aqui: **eu não escuto.** Ajustar TIMBRE no
-// escuro já falhou duas vezes, e explosão, água e afundamento são timbre puro —
-// não há número que me diga se um ruído soa como onda ou como chiado. Então eles
-// vêm prontos, de quem gravou ouvindo.
-//
-// O que dá pra medir, eu medi: os dois jingles foram escolhidos pelo CONTORNO DE
-// ALTURA, quadro a quadro (centroide espectral por Goertzel, 24 faixas
-// log-espaçadas de 150 Hz a 3 kHz). Vitória sobe de tom, derrota desce — isso é
-// número, não gosto:
-//
-//     vitoria.ogg  (jingles_HIT15)    557 Hz -> 771 Hz   **+214 Hz**
-//     derrota.ogg  (jingles_STEEL07)  719 Hz -> 442 Hz   **-277 Hz**
-//
-// Foram os extremos entre os 85 jingles do pacote, entre os que têm pelo menos
-// 0,8 s de som de verdade. É a mesma lição da bancada `/lab`: medir o que dá pra
-// medir sem ouvido, e ser honesto sobre o resto. **Se algum som não agradar, a
-// troca é um arquivo** — o nome aqui não muda.
-//
-// -------------------------------------------------------------------- licença
-//
-// Todo arquivo tem dono, e o crédito mora em `public/sons/CREDITOS.md`, que é
-// versionado — não num comentário que some. Tudo aqui é CC0.
-//
-// > Nota, porque a pergunta vai voltar: o kit de MÓVEIS do Kenney foi removido
-// > em 28/08 e o smoke proíbe a volta dele. Aquilo era **desenho**, e o motivo
-// > era estilo: PNG genérico ao lado de pixel art nosso, cor assada no arquivo,
-// > vocabulário que não batia com o catálogo. Nada disso vale pra som — som não
-// > tem cor, não tem rotação e não fica ao lado de outro som destoando. A trava
-// > do smoke é nominal (`furnitureKenney`, `drawKenneyItem`,
-// > `public/kenney-furniture/`) e não encosta nisto.
+import { criarTimbre, TIMBRES } from './timbresJogo.js'
 
 /**
  * O AudioContext — ENTREGUE por `sound.js`, nunca importado dele.
@@ -82,9 +37,14 @@ const audioCtx = () => ctx
 const naFila = new Set()
 
 export function usarContexto(novo) {
-  const primeiroContexto = !ctx && !!novo
+  if (ctx === novo) return
+  ctx?.removeEventListener('statechange', aoSuspender)
+  pararEfeitos()
+  saidaJogos?.disconnect()
+  saidaJogos = null
   ctx = novo
-  if (!primeiroContexto) return
+  if (!ctx) return
+  ctx.addEventListener('statechange', aoSuspender)
   const pendentes = [...naFila]
   naFila.clear()
   for (const caminho of pendentes) carregar(caminho)
@@ -95,6 +55,10 @@ export function usarContexto(novo) {
 
 /** Os efeitos, por nome. O nome é o que a tela pede; o caminho é detalhe daqui. */
 export const EFEITOS = {
+  // null indica um timbre gerado localmente, sem download.
+  ...Object.fromEntries(Object.keys(TIMBRES).map(nome => [nome, null])),
+  'bolinha-pegar': '/sons/foley/bola-1.mp3',
+  'corrida-pouso': '/sons/bichos/passo-1.mp3',
   'naval-acerto': '/sons/naval/acerto.ogg',
   'naval-afunda': '/sons/naval/afunda.ogg',
   'naval-agua': '/sons/naval/agua.ogg',
@@ -118,6 +82,26 @@ export const EFEITOS = {
 export const MUSICAS = {
   naval: '/sons/naval/tema.ogg',
   cozinha: '/sons/cozinha-tema.ogg',
+}
+
+const caminhosEfeitos = new Set(Object.values(EFEITOS).filter(Boolean))
+const mixagem = new WeakMap()
+
+// O MP3 da bolinha é bem mais baixo que as panelas. Meça o pico de todos
+// os canais uma vez e conserve 2 ms antes do ataque para evitar estalos.
+function medirAmostra(buffer) {
+  let pico = 0
+  for (let i = 0; i < buffer.numberOfChannels; i++) {
+    for (const valor of buffer.getChannelData(i)) pico = Math.max(pico, Math.abs(valor))
+  }
+  let inicio = buffer.length
+  for (let i = 0; i < buffer.numberOfChannels; i++) {
+    const canal = buffer.getChannelData(i)
+    for (let j = 0; j < inicio; j++) {
+      if (Math.abs(canal[j]) > pico * 0.012) { inicio = j; break }
+    }
+  }
+  return { escala: Math.min(4, 0.72 / (pico || 1)), inicio: pico ? Math.max(0, inicio / buffer.sampleRate - 0.002) : 0 }
 }
 
 const prontos = new Map()   // nome -> AudioBuffer já decodificado
@@ -179,6 +163,7 @@ async function carregar(caminho) {
       const resposta = await fetch(caminho, { cache: 'force-cache' })
       if (!resposta.ok) throw new Error(String(resposta.status))
       const buffer = await ctx.decodeAudioData(await resposta.arrayBuffer())
+      if (caminhosEfeitos.has(caminho)) mixagem.set(buffer, medirAmostra(buffer))
       prontos.set(caminho, buffer)
       return buffer
     } catch {
@@ -192,33 +177,117 @@ async function carregar(caminho) {
   return tarefa
 }
 
-/**
- * Toca um efeito. Devolve `false` quando não tocou — e aí quem chamou emite o
- * bipe sintetizado no lugar, sem esperar rede nenhuma.
- *
- * Note que ele **não espera** o download: se o arquivo ainda não está pronto,
- * ele pede (pro próximo tiro) e devolve `false` agora. Segurar o som esperando
- * a rede é pior do que um bipe — num jogo, som atrasado é som errado.
- */
-export function tocarEfeito(nome, { volume = 0.5 } = {}) {
-  const caminho = EFEITOS[nome]
+// Cada voz pertence ao jogo que a criou, inclusive as agendadas para a
+// chegada do cozinheiro. A pausa nunca suspende o contexto compartilhado.
+const vozes = new Map()
+const sintetizados = new Map()
+const MAX_VOZES = 8
+
+export function pararEfeitos(jogo) {
+  for (const [fonte, voz] of vozes) {
+    if (jogo && jogo !== voz.jogo) continue
+    voz.limpar()
+    fonte.stop()
+  }
+}
+
+const CHAVE_GANHO = 'casal:ganho-jogos'
+let ganhoJogos = 0.55
+let saidaJogos = null
+try {
+  const salvo = localStorage.getItem(CHAVE_GANHO)
+  if (salvo !== null && Number.isFinite(Number(salvo))) ganhoJogos = Math.min(1, Math.max(0, Number(salvo)))
+} catch { /* preferência apenas nesta sessão */ }
+
+export const lerGanhoJogos = () => ganhoJogos
+
+export function definirGanhoJogos(valor) {
+  if (!Number.isFinite(valor)) return
+  ganhoJogos = Math.min(1, Math.max(0, valor))
+  if (saidaJogos) saidaJogos.gain.setTargetAtTime(ganhoJogos, ctx.currentTime, 0.008)
+  try { localStorage.setItem(CHAVE_GANHO, String(ganhoJogos)) } catch { /* sessão privada */ }
+}
+
+function canalJogos() {
+  if (!saidaJogos) {
+    saidaJogos = ctx.createGain()
+    saidaJogos.gain.value = ganhoJogos
+    saidaJogos.connect(ctx.destination)
+  }
+  return saidaJogos
+}
+
+function aoSuspender() {
+  if (ctx?.state !== 'running') pararEfeitos()
+}
+let paginaPausada = false
+function suspenderPagina() {
+  paginaPausada = true
+  pararEfeitos()
+}
+function retomarPagina() { paginaPausada = false }
+
+export function somJogoDisponivel() {
+  return !paginaPausada && !globalThis.document?.hidden && !estaMudo()
+}
+
+aoMudarMudo(mudo => { if (mudo) pararEfeitos() })
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', () => { if (estaMudo()) pararEfeitos() })
+  window.addEventListener('pagehide', suspenderPagina)
+  window.addEventListener('pageshow', retomarPagina)
+  document.addEventListener('freeze', suspenderPagina)
+  document.addEventListener('resume', retomarPagina)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pararEfeitos() })
+}
+
+/** Nunca espera a rede nem reproduz depois do gesto por causa de um download. */
+export function tocarEfeito(nome, { volume = 0.5, atraso = 0 } = {}) {
   const ctx = audioCtx()
-  if (!caminho || !ctx || ctx.state !== 'running' || estaMudo()) return false
-  const buffer = prontos.get(caminho)
-  if (!buffer) { carregar(caminho); return false }
+  if (!Object.hasOwn(TIMBRES, nome) || !ctx || ctx.state !== 'running' ||
+      !somJogoDisponivel() || !Number.isFinite(volume) || volume <= 0) return false
+  const caminho = EFEITOS[nome]
+  let buffer = prontos.get(caminho)
+  if (!buffer) {
+    if (caminho) carregar(caminho)
+    buffer = sintetizados.get(nome)
+    if (!buffer) {
+      buffer = criarTimbre(ctx, TIMBRES[nome])
+      sintetizados.set(nome, buffer)
+    }
+  }
+
+  if (vozes.size >= MAX_VOZES) {
+    const [antiga, voz] = vozes.entries().next().value
+    voz.limpar()
+    antiga.stop()
+  }
   const fonte = ctx.createBufferSource()
   const ganho = ctx.createGain()
   fonte.buffer = buffer
-  ganho.gain.value = volume
-  fonte.connect(ganho).connect(ctx.destination)
-  fonte.start()
+  const amostra = mixagem.get(buffer)
+  ganho.gain.value = Math.min(1, volume) * (amostra?.escala ?? 1)
+  fonte.connect(ganho).connect(canalJogos())
+  const limpar = () => {
+    vozes.delete(fonte)
+    fonte.disconnect()
+    ganho.disconnect()
+    if (!vozes.size) {
+      saidaJogos?.disconnect()
+      saidaJogos = null
+    }
+    fonte.onended = null
+  }
+  vozes.set(fonte, { jogo: nome.split('-')[0], limpar })
+  fonte.onended = limpar
+  const espera = Number.isFinite(atraso) ? Math.max(0, atraso) : 0
+  fonte.start(ctx.currentTime + espera, amostra?.inicio ?? 0)
   return true
 }
 
-/** Deixa os efeitos de um jogo prontos ANTES da partida começar. */
 export function prepararEfeitos(prefixo) {
-  for (const nome of Object.keys(EFEITOS)) {
-    if (nome.startsWith(prefixo)) carregar(EFEITOS[nome])
+  for (const [nome, caminho] of Object.entries(EFEITOS)) {
+    if (caminho && nome.startsWith(prefixo)) carregar(caminho)
   }
 }
 

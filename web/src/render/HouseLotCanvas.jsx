@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {consumeMapTap} from '../lib/mapTap.js'
+import HouseMapPins, {activatePin, drawMapPins} from '../components/HouseMapPins'
+import {isLotStreet, lotPlaces} from '../world/lotInteractions'
 import { drawItem } from './furniture'
 import { project, tileDiamond, unproject } from './iso'
 import { drawHousePet, drawMess } from './room'
@@ -31,7 +34,7 @@ export default function HouseLotCanvas(props) {
   return <Scene {...props} onFlat={()=>setFlat(true)} onFailure={()=>{setFailed(true);setFlat(true)}}/>
 }
 
-function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selectedId, onPickTile, onReleaseTile, onTapPet, onTapItem, onCleanMess, floorTool=false, wallTool, onFloorStroke, onWallStroke, pets=[], routines=[] }) {
+function HouseLotPlan({ sceneActions, onVisit, rooms, doors=[], activeRoom, editing=false, hover, selectedId, onPickTile, onReleaseTile, onTapPet, onTapItem, onCleanMess, floorTool=false, wallTool, onFloorStroke, onWallStroke, pets=[], routines=[] }) {
   const toolActive=floorTool || wallTool
   const onStroke=wallTool ? onWallStroke : onFloorStroke
   const holderRef=useRef(null), canvasRef=useRef(null)
@@ -41,6 +44,11 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
   const [fitScale,setFitScale]=useState(.25)
   const plan=useMemo(()=>buildHousePlan(rooms,doors),[rooms,doors])
   const metrics=useMemo(()=>lotMetrics(plan),[plan.cols,plan.rows])
+  const hasPets=!!pets.some(p=>p.species)
+  const places=useMemo(()=>lotPlaces(plan,hasPets),[plan,hasPets])
+  const pins=useRef(new Map())
+  const usePins=!!onVisit && !editing
+  const activate=key=>activatePin(key,{onVisit,onTapPet,pets},places)
   const roomGeometry = activeRoom && [activeRoom.code,activeRoom.x,activeRoom.y,activeRoom.w,activeRoom.h].join(':')
   const geometryKey=JSON.stringify(plan.rooms.map(r=>[r.code,r.x,r.y,r.w,r.h,r.floor,r.wall,r.tiles,r.partitions]))+plan.doors.map(d=>d.key).join('|')
   // Arrastar um móvel muda `plan.occupied`, mas não muda chão, paredes ou
@@ -48,7 +56,7 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
   // a principal engasgada do editor.
   const floor=useMemo(()=>makeLotFloor(plan,metrics,fullWalls),[geometryKey,metrics,fullWalls])
   const current=useRef(null)
-  current.current={plan,metrics,floor,editing,hover,selectedId,activeRoom,pets,routines,fullWalls}
+  current.current={plan,places,usePins,metrics,floor,editing,hover,selectedId,activeRoom,pets,routines,fullWalls}
 
   useLayoutEffect(()=>{
     const h=holderRef.current
@@ -88,11 +96,15 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
     const p=new Painter(canvasRef.current); p.resize(metrics.width,metrics.height)
     const foley=createSceneFoley(holderRef.current)
     const canvas=canvasRef.current, holder=holderRef.current
-    let frame=0, last=0
-    function paint(t) {
+    let frame=0, last=null, nextPaint=0, t=0, visible=true
+    function paint(now) {
+      if(!visible || document.hidden)return
       frame=requestAnimationFrame(paint)
-      if(t-last<33) return
-      const dt=Math.min(.08,(t-last)/1000); last=t
+      if(now+.75<nextPaint)return
+      const interval=1000/30
+      nextPaint=nextPaint && now-nextPaint<interval*2 ? nextPaint+interval : now+interval
+      const dt=last===null ? 0 : Math.min(.08,(now-last)/1000)
+      last=now;t+=dt*1000
       const s=current.current, queue=[]
       p.ctx.drawImage(s.floor,0,0)
       if(s.activeRoom?.unlocked===false){
@@ -116,14 +128,21 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
       const walkers=traffic.update(s.plan,s.pets,{now:t/1000,dt,editing:s.editing,routines:s.routines,inFrame,
         audibleRoom:s.activeRoom?.code ?? null,onAudibleTarget:foley.setTarget,onFoley:foley.play,
         onStep:species=>{if(foley.inView())window.casalSound?.('pet-step',species)}})
+      const petPins=[]
+      function pinPoint(x,z,height) {
+        const [px,py]=project(x,z,height,metrics.origin)
+        return {x:px*surface.width/metrics.width,y:py*surface.height/metrics.height}
+      }
       for(const pet of s.pets){
         const walk=walkers.get(pet.id)
         if(!walk)continue
         const x=walk.x+((walk.restSpot?.x ?? walk.x)-walk.x)*walk.restBlend
         const z=walk.z+((walk.restSpot?.z ?? walk.z)-walk.z)*walk.restBlend
+        if(s.usePins)petPins.push({key:'pet-'+pet.id,head:pinPoint(x,z,.95),foot:pinPoint(x,z,.05),halfWidth:31*surface.width/metrics.width})
         queue.push({...pet,_pet:true,col:x-.5,row:z-.5,w:1,d:1,action:walk.action,
           olhando:Math.sin(walk.yaw)-Math.cos(walk.yaw)>=0?'direita':'esquerda'})
       }
+      if(s.usePins)drawMapPins(pins,s.plan,s.places,petPins,pinPoint,surface,clip,holder.closest('.house-map-stage'))
       // Paredes e portas dividem a fila de profundidade com os móveis.
       queue.sort((a,b)=>(a.col+a.row+(a.w+a.d)/2)-(b.col+b.row+(b.w+b.d)/2))
       const targets=[]
@@ -146,32 +165,55 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
         if(room) for(let r=0;r<s.hover.d;r++)for(let c=0;c<s.hover.w;c++)p.fillPoly(tileDiamond(room.x+s.hover.col+c,room.y+s.hover.row+r,metrics.origin,.02),s.hover.ok?'rgba(127,214,176,.5)':'rgba(255,107,107,.5)')
       }
     }
-    paint(performance.now())
-    return ()=>{cancelAnimationFrame(frame);foley.dispose()}
+    function resume(){
+      cancelAnimationFrame(frame)
+      last=null;nextPaint=0
+      if(visible && !document.hidden)frame=requestAnimationFrame(paint)
+    }
+    const observer=window.IntersectionObserver && new IntersectionObserver(([entry])=>{
+      visible=entry.isIntersecting
+      resume()
+    })
+    observer?.observe(holder)
+    document.addEventListener('visibilitychange',resume)
+    resume()
+    return ()=>{
+      cancelAnimationFrame(frame);observer?.disconnect()
+      document.removeEventListener('visibilitychange',resume);foley.dispose()
+    }
   },[metrics])
 
   function target(e) {
     const rect=canvasRef.current.getBoundingClientRect()
     const x=(e.clientX-rect.left)*metrics.width/rect.width,y=(e.clientY-rect.top)*metrics.height/rect.height
     const [col,row]=unproject(x,y,metrics.origin), room=plan.byCode.get(plan.cells.get(cellKey(col,row)))
+    if(usePins && isLotStreet(plan,col,row))return {street:true}
     if(!room)return null
     if(room.outdoor&&(col<room.x||col>=room.x+room.w||row<room.y||row>=room.y+room.h))return null
     return {roomCode:room.code,col:col-room.x,row:row-room.y,x,y}
   }
   const drag=useRef(null)
   function down(e) {
-    if (drag.current || !e.isPrimary) return
+    if(!e.isPrimary && drag.current) {
+      drag.current.moved=true
+      if(drag.current.paint)onStroke?.(null,'cancel')
+      drag.current.paint=false
+      drag.current.item=false
+      return
+    }
+    if (drag.current || !e.isPrimary || e.button!==0) return
     const tile=target(e), room=tile && plan.byCode.get(tile.roomCode)
     const paint=toolActive && room?.code===activeRoom?.code
     const hit=editing && !toolActive && room?.code===activeRoom?.code && room.items?.some((i)=>tile.col>=i.col&&tile.col<i.col+i.w&&tile.row>=i.row&&tile.row<i.row+i.d)
     const h=holderRef.current
-    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:h.scrollLeft,top:h.scrollTop,item:hit,paint,tile}
+    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:h.scrollLeft,top:h.scrollTop,item:hit,paint,tile,pin:usePins && e.target.closest('[data-lot-target]')?.dataset.lotTarget}
     if(paint)onStroke?.(tile,'start')
     try{h.setPointerCapture(e.pointerId)}catch{/* ponteiro já encerrado */}
     if(hit)onPickTile?.(tile,e)
   }
   function move(e) {
     const d=drag.current;if(!d||d.id!==e.pointerId)return
+    if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>=7)d.moved=true
     if(d.paint){const tile=target(e);if(tile?.roomCode===activeRoom?.code)onStroke?.(tile,'move')}
     else if(d.item) {const tile=target(e);if(tile)onPickTile?.(tile,e,true)}
     else {holderRef.current.scrollLeft=d.left-(e.clientX-d.x);holderRef.current.scrollTop=d.top-(e.clientY-d.y)}
@@ -181,16 +223,19 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
     if (!d || d.id!==e.pointerId) return
     drag.current=null
     if(d.paint)onStroke?.(target(e),'end')
-    if(!d.paint && !d.item && Math.hypot(e.clientX-d.x,e.clientY-d.y)<7) {
+    if(!d.paint && !d.item && !d.moved && Math.hypot(e.clientX-d.x,e.clientY-d.y)<7) {
       const rect=canvasRef.current.getBoundingClientRect()
       const x=(e.clientX-rect.left)*metrics.width/rect.width
       const y=(e.clientY-rect.top)*metrics.height/rect.height
       const touched=!editing && [...petTargets.current].reverse().find(p =>
         Math.abs(x-p.x)<=31 && y>=p.y-52 && y<=p.y+2)
       const mess=!editing && d.tile && plan.byCode.get(d.tile.roomCode)?.mess?.find(m=>m.col===d.tile.col && m.row===d.tile.row)
-      if(touched) onTapPet?.(touched.pet)
+      if(!editing && (d.pin || touched || d.tile))consumeMapTap(e)
+      if(usePins && d.pin)activate(d.pin)
+      else if(touched) onTapPet?.(touched.pet)
       else if(mess && onCleanMess) onCleanMess(mess)
-      else if(d.tile){
+      else if(usePins && d.tile?.street)onVisit('/cidade')
+      else if(d.tile && !d.tile.street){
         const room=plan.byCode.get(d.tile.roomCode)
         const item=!editing && room?.items?.find(i=> d.tile.col>=i.col && d.tile.col<i.col+i.w && d.tile.row>=i.row && d.tile.row<i.row+i.d)
         if(item && onTapItem)onTapItem(room,item,e)
@@ -200,6 +245,12 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
     onReleaseTile?.(target(e),e)
     try{holderRef.current.releasePointerCapture(e.pointerId)}catch{/* já solto */}
   }
+  function cancel(e) {
+    if(drag.current?.id!==e.pointerId)return
+    if(drag.current.paint)onStroke?.(null,'cancel')
+    drag.current=null
+    onReleaseTile?.(null,e)
+  }
   return <div className="lot-wrap">
     <div className="lot-toolbar">
       <button type="button" onClick={()=>{setScale(fitScale);holderRef.current.scrollLeft=0;holderRef.current.scrollTop=0}}>Ver lote</button>
@@ -208,10 +259,12 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
       <button type="button" aria-label="Aproximar casa" disabled={scale>=2} onClick={()=>zoom(scale*1.5)}>+</button>
       <button type="button" aria-pressed={fullWalls} onClick={()=>setFullWalls(!fullWalls)}>{fullWalls?'Paredes altas':'Paredes recortadas'}</button>
     </div>
-    <div ref={holderRef} className={`lot-holder ${editing?'editando':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e)=>{if(drag.current?.paint)onStroke?.(null,'cancel');drag.current=null;onReleaseTile?.(null,e)}}>
+    <div className="house-map-stage">
+    <div ref={holderRef} className={`lot-holder ${editing?'editando':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div style={{minHeight:'100%',width:'max-content',minWidth:'100%',display:'flex',alignItems:'center'}}>
         <div className="lot-surface" style={{width:metrics.width*scale,height:metrics.height*scale}}>
         <canvas ref={canvasRef} className="lot-canvas" aria-label="Planta da casa e quintal conectados" style={{width:metrics.width*scale,height:metrics.height*scale}}/>
+        {usePins && <HouseMapPins pins={pins} places={places} pets={pets} onActivate={activate}/>}
         {plan.rooms.filter(r => !editing || r.code === activeRoom?.code).map(r => {
           const [x,y]=project(r.x+r.w/2,r.y+1,0,metrics.origin)
           return <span key={r.code} aria-hidden="true" className={r.code===activeRoom?.code ? 'lot-label active' : 'lot-label'}
@@ -221,5 +274,7 @@ function HouseLotPlan({ rooms, doors=[], activeRoom, editing=false, hover, selec
       </div>
     </div>
     <div className="lot-hint">{editing?'Arraste um móvel; no chão vazio, mova a câmera':'Aproxime e arraste para explorar a casa'}</div>
+    {sceneActions}
+    </div>
   </div>
 }

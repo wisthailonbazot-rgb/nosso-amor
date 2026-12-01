@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {api} from '../api'
 import {subscribe} from '../store'
-import {CITY_PLACES} from '../render/cityMap'
+import {CITY_PLACES,cityStopAvailable} from '../render/cityMap'
 
 const nameOf=code=>CITY_PLACES.find(p=>p.code===code)?.name || code
 
@@ -68,13 +68,12 @@ export function useCityWalk() {
   const leg=active?.progress.leg
   useEffect(()=>{
     if(!leg)return
-    const ms=Math.max(100,Date.parse(leg.arrives_at)-Date.now()-offset.current+150)
+    const ms=Math.max(0,Date.parse(leg.arrives_at)-Date.now()-offset.current)
     const timer=setTimeout(()=>{if(!document.hidden)arrive()},ms)
     return ()=>clearTimeout(timer)
   },[active?.id,active?.revision,leg?.arrives_at,arrive])
   function go(place) {
-    if(!active || active.progress.leg || place===active.progress.at || active.progress.visits.includes(place))return
-    if(place==='casa' && !active.progress.visits.length)return
+    if(!active || !cityStopAvailable(active,place))return
     return command('/api/pet/walk/'+active.id+'/go',{place,revision:active.revision})
   }
   return {data,active,busy,error,message,refresh,go,arrive,

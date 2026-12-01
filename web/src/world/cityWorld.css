@@ -37,3 +37,45 @@
 .city-world-fallback { margin: .6rem 1rem; }
 @media(min-width:700px){.city-world-drawing{height:clamp(380px,57vh,610px)}}
 @media(max-width:330px){.city-world-tools{padding:4px 2px}.city-world-tools button{padding:4px 6px;min-width:36px}}
+
+.city-guide-heading,.city-address,.city-address-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.city-guide-heading { justify-content:space-between; }
+.city-guide-heading .screen-title { margin:0; }
+.city-format,.city-address-actions a {
+  border:1px solid #849789; border-radius:10px; padding:8px 12px; min-height:40px;
+  background:#faf7ea; color:#294d43; font:inherit; font-size:.87rem; font-weight:750; cursor:pointer;
+}
+.city-guide-help,.city-address p { margin:5px 0 12px; font-size:.89rem; color:#48594e; }
+.city-guide .city-map,.city-world { border:1px solid #a6b2a4; border-radius:16px; box-shadow:0 3px 0 #c1c9b9; }
+.city-world-pins { position:absolute; inset:0; pointer-events:none; }
+.city-world:not([data-view="overview"]):not([data-view="free-overview"]) .city-world-pins { display:none; }
+.city-world-drawing { overflow:hidden; }
+.city-world-tools { flex-wrap:wrap; background:#f7f6e9; }
+.city-pin {
+  position:absolute; transform:translate(-50%,-100%); display:flex; align-items:center; justify-content:center;
+  gap:5px; min-width:29px; min-height:29px; padding:4px 7px; border:1px solid #426454; border-radius:12px;
+  color:#294b40; background:#fff9e9; box-shadow:0 2px 2px #26352a40; cursor:pointer; pointer-events:auto;
+  font-family:inherit; font-size:.76rem; line-height:1.1; font-weight:700; white-space:nowrap;
+}
+.city-pin::after { content:''; position:absolute; bottom:-4px; left:calc(50% - 3px); width:6px; height:6px;
+  background:inherit; border:solid #426454; border-width:0 1px 1px 0; transform:rotate(45deg); }
+.city-pin[data-place="mercado"],.city-pin[data-place="petshop"] { background:#ffe8ae; color:#64401e; }
+.city-pin[aria-pressed="true"] { background:#355e50; color:white; }
+.city-pin:hover,.city-pin:focus-visible { z-index:2; outline:2px solid #316557; outline-offset:1px; }
+.city-pin span { display:none; }
+@media(min-width:760px) { .city-pin span { display:inline; } }
+.city-guide .city-map { container-type:inline-size; }
+@container(max-width:540px) { .city-map .city-pin span { display:none; } }
+.city-world-drawing { container-type:inline-size; }
+@container(max-width:610px) { .city-world-pins .city-pin span { display:none; } }
+.city-address { padding:12px 14px; margin-top:12px; background:#edf3e7; border:1px solid #a6b2a4; border-radius:15px; }
+.city-address-icon { display:grid; place-items:center; width:42px; height:42px; border-radius:50%; color:#315748; background:#dae6d4; }
+.city-address h2 { margin:0; font-size:1.1rem; }
+.city-address p { margin:2px 0 0; }
+.city-address-actions { margin-left:auto; }
+.city-address-actions a { display:inline-flex; align-items:center; text-decoration:none; }
+.city-address-actions a:first-child { background:#355e50; color:white; }
+.city-guide :is(a,button):focus-visible { outline:3px solid #295a55; outline-offset:2px; }
+@media(max-width:560px){.city-address-actions { width:100%; }}
+
+.city-pin:is(:disabled,[aria-disabled="true"]) { opacity:.58; }

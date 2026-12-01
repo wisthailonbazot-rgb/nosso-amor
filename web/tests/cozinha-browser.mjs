@@ -36,7 +36,7 @@ test('cozinha pelo botão de próximo passo, em dois perfis e no clássico', { t
       page.on('pageerror', e => erros.push(e.message))
       page.setDefaultTimeout(30000)
       await page.goto('/jogos', { waitUntil: 'domcontentloaded', timeout: 90000 })
-      await page.getByRole('button', { name: 'Cozinha', exact: true }).click()
+      await page.getByRole('link', { name: 'Cozinha', exact: true }).click()
       return page
     }
     const ele = await abrir('ele', 320), ela = await abrir('ela', 390)

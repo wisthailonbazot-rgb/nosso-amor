@@ -516,6 +516,23 @@ class Moment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class AlbumPage(Base):
+    __tablename__ = "album_pages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_key: Mapped[str] = mapped_column(String(36), unique=True)
+    # NULL identifica exclusivamente as folhas compartilhadas anteriores à autoria.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    revision: Mapped[int] = mapped_column(default=1)
+    last_change: Mapped[str] = mapped_column(String(36))
+    title: Mapped[str] = mapped_column(String(80), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    day: Mapped[date] = mapped_column(Date)
+    photos: Mapped[list] = mapped_column(JSON, default=list)
+    strokes: Mapped[list] = mapped_column(JSON, default=list)
+
+
 class LoveTap(Base):
     __tablename__ = "love_taps"
 

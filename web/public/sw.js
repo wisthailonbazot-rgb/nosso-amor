@@ -18,7 +18,9 @@
 // v14 recupera transferências interrompidas e preserva o código da aba anterior.
 // v15 entrega a preferência por AAC-LC nas novas mensagens de voz.
 // v16 inclui a cozinha em 3D e os controles por gesto das cenas.
-const CACHE = 'casal-v16'
+// v17 abre a casa como início e guarda a nova entrada dos mapas e minigames.
+// v18 guarda o calendário e o jardim atualizados na mesma versão da entrada.
+const CACHE = 'casal-v18'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs, { verificarCorpo = false, controller = new AbortController() } = {}) {

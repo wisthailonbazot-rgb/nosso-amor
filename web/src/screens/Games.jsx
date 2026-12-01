@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Link, useInRouterContext } from 'react-router-dom'
+import { useSomJogo } from '../useSomJogo'
 import { api } from '../api'
 import Icon from '../components/Icon'
 import BallGameView from '../world/ballGameView.jsx'
 import PetRunner from '../render/PetRunner'
-import { definirMudo, estaMudo } from '../jogoAudio'
+import { aoMudarMudo, definirMudo, estaMudo, definirGanhoJogos, lerGanhoJogos } from '../jogoAudio'
 import GameCozinha from './GameCozinha'
 import GameMemoria from './GameMemoria'
 import GameNaval from './GameNaval'
@@ -33,22 +35,42 @@ const SPOTS = [
 
 const intervaloBolinha = pontos => Math.max(420, 900 - pontos * 28)
 
-export default function Games() {
+const ABAS = [
+  ['corrida', 'Corrida'], ['bolinha', 'Bolinha'], ['memoria', 'Memória'],
+  ['naval', 'Naval'], ['cozinha', 'Cozinha'],
+]
+
+function LinkJogo({ to, ...props }) {
+  const temRouter = useInRouterContext()
+  return temRouter ? <Link to={to} {...props} /> : <a href={to} {...props} />
+}
+
+export default function Games({ gameCode } = {}) {
   const [pet, setPet] = useState(null)
   const [carregouPet, setCarregouPet] = useState(false)
   const [status, setStatus] = useState(null)
   const [sending, setSending] = useState(false)
-  const [jogo, setJogo] = useState('corrida')
+  const [aba, setJogo] = useState('corrida')
+  const direto = ABAS.some(([code]) => code === gameCode)
+  const jogo = direto ? gameCode : aba
   const [cheia, setCheia] = useState(false)
   // O mudo vale pro app todo e vive no aparelho (ver `jogoAudio.js`). O estado
   // aqui existe só pra redesenhar o botão: quem guarda é o `localStorage`, senão
   // sair da tela de jogos esqueceria a escolha.
   const [mudo, setMudo] = useState(estaMudo)
+  const [ganho, setGanho] = useState(lerGanhoJogos)
+  useEffect(() => {
+    const off = aoMudarMudo(setMudo)
+    const sincronizar = () => setMudo(estaMudo())
+    window.addEventListener('storage', sincronizar)
+    return () => { off(); window.removeEventListener('storage', sincronizar) }
+  }, [])
   const casco = useRef(null)
 
   // bolinha
   const relogio = useRelogioJogoPet(jogo === 'bolinha')
   const { fase, tempo, jogando } = relogio
+  const som = useSomJogo('bolinha', jogo === 'bolinha' && fase !== 'pausado')
   const playing = fase === 'jogando'
   const [time, setTime] = useState(20)
   const [score, setScore] = useState(0)
@@ -83,7 +105,11 @@ export default function Games() {
       setTime(Math.max(0, 20 - Math.floor(agora / 1000)))
       if (agora >= 20000) return
       if (agora >= proximaTroca.current) {
-        if (!caught.current) { setLives(v => Math.max(0, v - 1)); setCombo(0) }
+        if (!caught.current) {
+          setLives(v => Math.max(0, v - 1))
+          setCombo(0)
+          som('escapou')
+        }
         caught.current = false
         setTarget(v => (v + 3 + Math.floor(Math.random() * 5)) % SPOTS.length)
         proximaTroca.current = agora + intervaloBolinha(score)
@@ -98,6 +124,7 @@ export default function Games() {
   useEffect(() => {
     if (fase === 'pronto' || sent.current || (time > 0 && lives > 0 && score < 12)) return
     sent.current = true
+    som(score >= 12 ? 'vitoria' : 'fim')
     guardarResultado('bolinha', score, Math.max(5000, Math.min(20000, relogio.encerrar())), partidaId.current)
   }, [time, lives, score, fase])
 
@@ -141,7 +168,7 @@ export default function Games() {
     proximaTroca.current = intervaloBolinha(0)
     partidaId.current = `b${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     relogio.iniciar()
-    window.casalSound?.('game')
+    som('inicio')
   }
   function hit() {
     if (!jogando() || tempo() >= 20000 || lives === 0 || score >= 12) return
@@ -150,7 +177,7 @@ export default function Games() {
     setScore((v) => Math.min(12, v + 1))
     setCombo((v) => v + 1)
     setTarget((v) => (v + 5) % SPOTS.length)
-    window.casalSound?.('game')
+    som('pegar')
   }
 
   async function guardarResultado(game, pontos, duracao, matchId) {
@@ -158,7 +185,6 @@ export default function Games() {
     try {
       const r = await api.post('/api/pet/game', { game, score: pontos, duration_ms: duracao, match_id: matchId })
       setPet(r.pet)
-      window.casalSound?.('success')
       const unidade = game === 'corrida' ? 'petisco' : 'ponto'
       const confirmado = r.score ?? pontos
       const placar = `${confirmado} ${unidade}${confirmado === 1 ? '' : 's'}!`
@@ -175,7 +201,7 @@ export default function Games() {
   // "Jogos" inteira inutil pra quem ainda nao adotou.
   const precisaDoPet = jogo === 'corrida' || jogo === 'bolinha'
   const semPet = !pet || !pet.chosen
-  if (!carregouPet) return <div className="full-center"><div className="spinner" /></div>
+  if (precisaDoPet && !carregouPet) return <div className="full-center"><div className="spinner" /></div>
 
   const [left, top] = SPOTS[target]
   // O que impede de jogar agora e a ENERGIA, nao mais um descanso de relogio.
@@ -183,18 +209,12 @@ export default function Games() {
   // baixa e um estado que aparece na barra e que da pra resolver cuidando dele.
   const energia = pet?.stats?.energy ?? 100
   const cansado = energia < 8
-  // Os dois primeiros sao do bichinho e precisam dele; os dois ultimos, nao.
-  const abas = [
-    ['corrida', 'Corrida'], ['bolinha', 'Bolinha'],
-    ['memoria', 'Memória'], ['naval', 'Naval'],
-    ['cozinha', 'Cozinha'],
-  ]
   const titulos = {
     corrida: 'Corrida', bolinha: 'Bolinha', memoria: 'Memória',
     naval: 'Batalha naval', cozinha: 'Cozinha do Amor',
   }
 
-  const corrida = pet && (energia < 10
+  const corrida = pet && (!direto || jogo === 'corrida') && (energia < 10
     ? (
       <div className="card center">
         <Icon name="paw" size={40} />
@@ -230,9 +250,10 @@ export default function Games() {
           <Icon name="paw" size={44} />
           <h1>Primeiro escolham o bichinho</h1>
           <p className="muted small">
-            A corrida e a bolinha são brincadeiras com ele. A memória e a batalha
-            naval não precisam — estão nas outras abas.
+            Escolham um bichinho para jogar corrida e bolinha. Memória, naval e cozinha estão disponíveis agora.
           </p>
+          <LinkJogo className="btn btn-primary" to="/pet">Escolher bichinho</LinkJogo>
+          {!direto && <LinkJogo className="btn btn-ghost" to="/jogos">Voltar ao fliperama</LinkJogo>}
         </div>
       )
     }
@@ -256,7 +277,7 @@ export default function Games() {
   }
 
   return (
-    <div ref={casco} className={cheia ? 'jogo-cheio' : undefined}>
+    <div data-game-audio ref={casco} className={cheia ? 'jogo-cheio' : undefined}>
       <div className="row between">
         {cheia ? (
           <strong className="jogo-cheio-titulo">{titulos[jogo]}</strong>
@@ -267,9 +288,13 @@ export default function Games() {
             grande por vez (o mar do outro) com a sua frota de minimapa, entao
             ela cabe na sobreposicao e nao depende mais de rolar a pagina. */}
         <div className="row" style={{ gap: 6 }}>
+          <input type="range" min="0" max="100" step="1" value={Math.round(ganho * 100)}
+            style={{ width: 'clamp(44px, 10vw, 80px)' }} disabled={mudo}
+            aria-label="Volume dos jogos" aria-valuetext={Math.round(ganho * 100) + '%'}
+            onChange={e => { const valor = Number(e.target.value) / 100; definirGanhoJogos(valor); setGanho(valor) }} />
           <button
             className="btn btn-sm btn-ghost"
-            onClick={() => { const novo = !mudo; setMudo(novo); definirMudo(novo) }}
+            onClick={() => definirMudo(!estaMudo())}
             aria-pressed={mudo}
             title={mudo ? 'Ligar o som' : 'Desligar o som'}
             aria-label={mudo ? 'Ligar o som' : 'Desligar o som'}
@@ -283,9 +308,10 @@ export default function Games() {
         </div>
       </div>
 
-      {!cheia && (
+      {direto && <LinkJogo className="btn btn-ghost" to="/jogos">Voltar ao fliperama</LinkJogo>}
+      {!direto && !cheia && (
         <div className="vista-tabs jogos-tabs">
-          {abas.map(([code, nome]) => (
+          {ABAS.map(([code, nome]) => (
             <button
               key={code}
               className={jogo === code ? 'active' : ''}
@@ -298,7 +324,7 @@ export default function Games() {
       )}
 
       {status?.game === jogo && <p role="status" className={`notice ${status.kind}`}>{status.text}</p>}
-      {!semPet && (
+      {!semPet && (!direto || jogo === 'corrida') && (
         <div style={{ display: jogo === 'corrida' ? 'contents' : 'none' }}>
           {!cheia && <p className="muted small">Pule pedras e troncos. Abaixe para passar por galhos e abelhas.</p>}
           {corrida}

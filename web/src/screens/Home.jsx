@@ -2,19 +2,16 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { api } from '../api'
-import { useStore, subscribe } from '../store'
+import { canOpenCycle, useStore, subscribe } from '../store'
 import { daysTogether, prettyDay } from '../lib/dates'
 import AvatarView from '../components/AvatarView'
 import Icon from '../components/Icon'
 import LoveTaps from '../components/LoveTaps'
 
-const SHORTCUTS = [
-  { to: '/cidade', icon: 'map', label: 'Nossa cidade' },
-  { to: '/casa', icon: 'sofa', label: 'Nossa casa' },
-  { to: '/loja', icon: 'bag', label: 'Loja' },
-  { to: '/tarefas', icon: 'check', label: 'Tarefas' },
-  { to: '/momentos', icon: 'camera', label: 'Momentos' },
-  { to: '/datas', icon: 'calendar', label: 'Nossas datas' },
+const DESK_OBJECTS = [
+  { to: '/momentos', className: 'desk-album', label: 'Álbum' },
+  { to: '/datas', className: 'desk-dates', label: 'Agenda' },
+  { to: '/tarefas', className: 'desk-tasks', label: 'Tarefas' },
 ]
 
 function CheckinCard() {
@@ -91,7 +88,7 @@ function CheckinCard() {
 }
 
 export default function Home() {
-  const { user, partner, balance, couple, online, connection } = useStore()
+  const { user, partner, couple, online, connection, cyclePrivacy } = useStore()
   const [avatars, setAvatars] = useState(null)
   const partnerOnline = !!partner && online.includes(partner.id)
   const days = daysTogether(couple?.start_date)
@@ -109,87 +106,38 @@ export default function Home() {
     })
   }, [])
 
-  return (
-    <>
-      <div className="row between" style={{ marginBottom: 14 }}>
-        <div>
-          <div className="muted small">olá,</div>
-          <h1 className="screen-title" style={{ margin: 0 }}>
-            {user?.name}
-          </h1>
-        </div>
-        <Link to="/loja" className="pill rose" style={{ textDecoration: 'none' }}>
-          <Icon name="heart" size={14} filled /> {balance}
-        </Link>
-      </div>
-
-      {/* os dois bonecos lado a lado, com o contador entre eles */}
-      <div className="card tilt" style={{ paddingTop: 22 }}>
-        <div className="tape" />
-        <div className="row between" style={{ alignItems: 'flex-end' }}>
-          {avatars?.mine && <AvatarView config={avatars.mine} scale={2} />}
-          <div className="center grow">
-            {days !== null ? (
-              <>
-                <div className="muted small">juntos há</div>
-                <div className="big-number">{days}</div>
-                <div className="muted tiny">dias</div>
-              </>
-            ) : (
-              <Icon name="heart" size={40} filled color="var(--rose)" />
-            )}
-          </div>
-          {avatars?.partner && <AvatarView config={avatars.partner} scale={2} />}
-        </div>
-        {days !== null && (
-          <div className="center muted tiny" style={{ marginTop: 8 }}>
-            desde {prettyDay(couple.start_date)}
-          </div>
-        )}
-      </div>
-
-      <CheckinCard />
-
-      <div className="card tight">
-        <div className="row between">
-          <div className="row">
-            <span className={`dot ${partnerOnline ? 'on' : ''}`} />
+  return <section className="desk-room">
+    <h1 className="screen-title">Nossa escrivaninha</h1>
+    <div className="desk-layout">
+      <nav className="desk-scene" aria-label="Objetos da escrivaninha">
+        <img className="map-illustration" src="/cenarios/escrivaninha.webp" width="1200" height="800" fetchPriority="high" alt=""/>
+        {DESK_OBJECTS.map(({to, className, label}) => <Link key={to} to={to} className={'desk-object ' + className}>
+          <span>{label}</span>
+        </Link>)}
+      </nav>
+      <div className="desk-journal">
+        <section className="couple-page">
+          <div className="couple-profiles">
+            {avatars?.mine && <Link aria-label="Editar meu avatar" to="/perfil/avatar"><AvatarView config={avatars.mine} scale={2} /></Link>}
             <div>
-              <div style={{ fontWeight: 700 }}>{partner?.name || 'Seu par'}</div>
-              <div className="muted tiny">{partnerOnline ? 'online agora' : 'offline'}</div>
+              <h2>{user.name} &amp; {partner?.name || 'meu amor'}</h2>
+              {days !== null && <p><strong>{days}</strong> {days === 1 ? 'dia' : 'dias'} juntos<br/><small>desde {prettyDay(couple.start_date)}</small></p>}
             </div>
+            {avatars?.partner && <AvatarView config={avatars.partner} scale={2} />}
           </div>
-          <Link to="/chat" className="btn btn-sm btn-ghost">
-            <Icon name="chat" size={15} /> Conversar
-          </Link>
-        </div>
+          <div className="desk-line"><span className={'dot ' + (partnerOnline ? 'on' : '')}/>{partner?.name || 'Seu par'} · {partnerOnline ? 'online' : 'offline'}
+            <Link to="/chat">Conversar</Link>
+          </div>
+        </section>
+        <CheckinCard/>
+        <LoveTaps partnerName={partner?.name}/>
+        <nav className="desk-personal" aria-label="Área pessoal">
+          {canOpenCycle({user, partner, cyclePrivacy}) && <Link to="/ciclo"><Icon name="flower" size={18}/> Ciclo</Link>}
+          <Link to="/perfil"><Icon name="gear" size={18}/> Perfil</Link>
+          <Link to="/mais"><Icon name="map" size={18}/> Índice</Link>
+        </nav>
       </div>
-
-      <LoveTaps partnerName={partner?.name} />
-
-      <div className="card">
-        <p className="card-title">Atalhos</p>
-        <div className="grid-2">
-          {SHORTCUTS.map((s) => (
-            <Link
-              key={s.to}
-              to={s.to}
-              className="btn btn-ghost"
-              style={{ flexDirection: 'column', padding: '16px 8px', gap: 7 }}
-            >
-              <Icon name={s.icon} size={26} />
-              <span className="small">{s.label}</span>
-            </Link>
-          ))}
-        </div>
-      </div>
-
-      {connection !== 'online' && (
-        <div className="alert alert-info">
-          Sem conexão em tempo real ({connection}). As telas continuam funcionando; o chat
-          atualiza ao abrir.
-        </div>
-      )}
-    </>
-  )
+    </div>
+    {connection !== 'online' && <div className="alert alert-info" role="status">Reconectando ao casal. O chat atualiza ao abrir.</div>}
+  </section>
 }

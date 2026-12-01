@@ -19,7 +19,7 @@ from .db import Base, SessionLocal, engine, get_db
 from .models import User
 from .realtime import hub
 from .routers import auth as auth_router
-from .routers import house_designs, pet_recreation, pet_routines
+from .routers import album, house_designs, pet_recreation, pet_routines
 from .routers import (
     avatar, chat, couple, cozinha, cycle, games, house, pet, push_routes, shop, tasks, wallet,
 )
@@ -108,6 +108,8 @@ def _set_security_headers(headers, caminho, status_code):
         )
     elif caminho.startswith("/media/"):
         headers["Cache-Control"] = "private, no-store"
+    elif caminho.startswith("/api/couple/album"):
+        headers["Cache-Control"] = "private, no-store"
     elif caminho.startswith("/api"):
         pass  # a API ja decide sozinha; midia tem token na URL
     elif not caminho.endswith("sw.js"):
@@ -142,6 +144,7 @@ app.include_router(push_routes.avisos)
 app.include_router(pet_routines.router)
 app.include_router(pet_recreation.router)
 app.include_router(house_designs.router)
+app.include_router(album.router)
 
 
 @app.on_event("startup")
@@ -175,6 +178,7 @@ def _record_presence(user_id: int) -> None:
 
 
 @app.websocket("/ws")
+@app.websocket("/api/couple/album/events")
 async def websocket_endpoint(ws: WebSocket, token: str = "") -> None:
     """Canal unico do app.
 
@@ -220,10 +224,10 @@ def media(name: str, token: str = "", db: Session = Depends(get_db), compat: str
     Exige token de midia na URL porque <img src> nao manda header. O token de midia
     nao abre a API — ver `security.create_media_token`.
     """
-    user_from_token(db, token or None, expected_type="media")
+    user = user_from_token(db, token or None, expected_type="media")
     if name.startswith(".") or any(c in name for c in ("/", "\\", ":")):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo nao encontrado")
-    candidate = Path(STORAGE_DIR) / name
+    candidate = album.media_file(name, Path(STORAGE_DIR), user, db)
     if candidate.is_symlink() or not candidate.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo nao encontrado")
     if compat == "aac":
@@ -273,6 +277,10 @@ def _tipo_do_arquivo(caminho: str) -> str | None:
 
 # ------------------------------------------------------------------ o app
 # O mesmo build roda no navegador e dentro do APK.
+personal_album_dir = os.environ.get("PERSONAL_ALBUM_DIR", os.path.join(os.path.dirname(__file__), "personal_album"))
+if os.path.isfile(os.path.join(personal_album_dir, "index.html")):
+    app.mount("/api/album-pessoal", StaticFiles(directory=personal_album_dir, html=True), name="personal_album")
+
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 if os.path.isdir(STATIC_DIR):
     assets_dir = os.path.join(STATIC_DIR, "assets")

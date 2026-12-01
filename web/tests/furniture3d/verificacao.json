@@ -1,0 +1,10 @@
+{
+  "render": "Three.js WebGL2",
+  "dimensoes": [
+    224,
+    224
+  ],
+  "geradas": 61,
+  "vistasVerificadas": 244,
+  "ausentes": []
+}

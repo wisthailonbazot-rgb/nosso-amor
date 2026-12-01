@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 
 import { api } from '../api'
 import { subscribe, useStore } from '../store'
@@ -8,6 +8,7 @@ import ModelInspect from '../components/ModelInspect'
 import ShopPurchase from '../components/ShopPurchase'
 import { FURNITURE_SIZES } from '../render/furnitureSizes'
 import Icon from '../components/Icon'
+import './shopArrival.css'
 
 const GROUP_LABEL = {
   hair: 'Cabelo',
@@ -38,10 +39,9 @@ export default function Shop() {
   const [avatar, setAvatar] = useState(null)
   const [capacity,setCapacity]=useState({residents:0,limit:0})
   const request=useRef(0),pending=useRef(null)
-  const [tab, setTab] = useState(() => {
-    const requested = new URLSearchParams(location.search).get('tab')
-    return ['avatar', 'house', 'pet'].includes(requested) ? requested : 'avatar'
-  })
+  const [params,setParams]=useSearchParams()
+  const tab=params.get('tab') || 'avatar'
+  const back=<Link className="shop-city-back" to="/cidade" state={location.state}>← Voltar à cidade</Link>
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState(null)
   const [busyCode, setBusyCode] = useState(null)
@@ -106,11 +106,11 @@ export default function Shop() {
   }
 
   if (!data) {
-    if (status?.kind === 'error') return <div className="card" role="alert"><p>{status.text}</p><button className="btn" onClick={() => { setStatus(null); load().catch(e => setStatus({kind:'error',text:e.message})) }}>Tentar de novo</button></div>
+    if (status?.kind === 'error') return <>{back}<div className="card" role="alert"><p>{status.text}</p><button className="btn" onClick={() => { setStatus(null); load().catch(e => setStatus({kind:'error',text:e.message})) }}>Tentar de novo</button></div></>
     return (
-      <div className="full-center">
+      <>{back}<div className="full-center" role="status" aria-label="Carregando a loja">
         <div className="spinner" />
-      </div>
+      </div></>
     )
   }
 
@@ -125,27 +125,29 @@ export default function Shop() {
 
   return (
     <>
-      <div className="row between" style={{ marginBottom: 12 }}>
-        <h1 className="screen-title" style={{ margin: 0 }}>
-          Loja
-        </h1>
-        <span className="pill rose">
-          <Icon name="heart" size={14} filled /> {balance}
-        </span>
-      </div>
+      <header className="shop-arrival">
+        {back}
+        <div className="shop-storefront">
+          <span className="shop-sign-icon"><Icon name={current?.code==='pet'?'paw':'bag'} size={25}/></span>
+          <h1>{current?.code==='pet'?'Pet shop':'Mercado do Coração'}</h1>
+          <span className="shop-wallet" aria-label={balance+' Corações'}><Icon name="heart" size={16} filled/> {balance}</span>
+        </div>
+      </header>
 
       {status && (
         <div role="status" className={`notice ${status.kind}`}>{status.text}</div>
       )}
 
-      <div className="shop-tabs">
+      <div className="shop-showroom" role="group" aria-label="Seções da loja">
+        <img src="/cenarios/mercado.webp" alt="" width="1440" height="480" fetchPriority="high"/>
         {data.categories.map((cat) => (
           <button
             key={cat.code}
-            className={current?.code === cat.code ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
-            onClick={() => { setTab(cat.code); setQuery('') }}
+            className={'shop-bay bay-' + cat.code}
+            aria-pressed={current?.code === cat.code}
+            onClick={() => { setParams({tab:cat.code},{replace:true,state:location.state}); setQuery('') }}
           >
-            {cat.label}
+            <span>{cat.label}</span>
           </button>
         ))}
       </div>
@@ -154,7 +156,7 @@ export default function Shop() {
         <label htmlFor="shop-search">Buscar nesta seção</label>
         <input type="search" id="shop-search" value={query} onChange={e => setQuery(e.target.value)} />
       </div>
-      {tab === 'house' && <Link className="btn btn-ghost" to="/casa">Decorar a casa</Link>}
+      {current?.code === 'house' && <Link className="btn btn-ghost" to="/casa">Decorar a casa</Link>}
       {!groups.length && <p role="status">Nenhum item encontrado.</p>}
       {groups.map((group) => (
         <div key={group.code}>

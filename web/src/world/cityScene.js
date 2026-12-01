@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { CITY_COLS, CITY_ROWS, CITY_PLACES, cityPlaceAt, nearestCityWalkable } from '../render/cityMap.js'
+import { CITY_COLS, CITY_ROWS, CITY_PLACES, cityStopAvailable, cityPlaceAt, nearestCityWalkable } from '../render/cityMap.js'
 import { createCityArchitecture } from './cityArchitecture.js'
 import { createCityActors } from './cityActors.js'
 import { createSceneFoley } from './sceneFoley.js'
@@ -9,7 +9,7 @@ const limits={x:CITY_COLS,z:CITY_ROWS}
 
 const daylight=new T.Vector3(.42,1.47,1.00).normalize()
 
-export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
+export function createCityScene(canvas,onFailure,onIdentify=()=>{},onProject){
   const motionPreference=window.matchMedia('(prefers-reduced-motion: reduce)')
   const reduced=()=>motionPreference.matches
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-10,10,10,-10,.1,100)
@@ -21,11 +21,17 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
   let width=1,height=1,baseSpan=20,zoom=1,following=false,active=false,disposed=false
   let visible=true,raf=0,lastFrame=-1,elapsed=1,shadowAt=-1,markerUntil=0
 
+  const anchors=new Map(), screen=new T.Vector3()
+  let selectPlace,walk
   function cameraUpdate(){
     const h=baseSpan/zoom,w=h*width/height
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2
     camera.position.copy(aim).addScaledVector(direction,38)
     camera.lookAt(aim);camera.updateProjectionMatrix();camera.updateMatrixWorld(true)
+    if(onProject && !following)for(const [code,anchor] of anchors){
+      screen.copy(anchor).project(camera)
+      onProject(code,(screen.x+1)*50,(1-screen.y)*50)
+    }
   }
   function orbit(dx,dy){
     const yaw=Math.atan2(direction.x,direction.z)-dx*.012
@@ -70,6 +76,8 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     aim.copy(desired);cameraUpdate()
   }
   function setState(props){
+    walk=props.walk
+    selectPlace=props.onSelectPlace
     actors.setState(props)
     const next=!!props.walk
     if(next!==active){
@@ -78,6 +86,7 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     }
   }
   function go(place,cell){
+    if(place && !active)selectPlace?.(place)
     const ok=actors.go(place,cell)
     if(ok){
       const [x,z]=place?place.door:cell
@@ -106,9 +115,14 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     zoom=clamp(baseSpan*width/height/(width<620?6.8:9.9),1.4,6)
     aim.copy(desired);cameraUpdate();onIdentify(place,'focus')
   }
+  function visit(place){
+    if(!cityStopAvailable(walk,place.code))return
+    onIdentify(place,active?'stop':'going')
+    go(place)
+  }
   function tap(x,y){
     const place=pickPlace(x,y)
-    if(place){onIdentify(place,active?'stop':'going');go(place);return}
+    if(place){visit(place);return}
     const p=floorPoint(x,y)
     if(!p || active || p.x<0 || p.z<0 || p.x>=limits.x || p.z>=limits.z)return
     const col=Math.floor(p.x),row=Math.floor(p.z),cell=nearestCityWalkable(col,row)
@@ -118,7 +132,7 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     const pose=actors.pose,cell=nearestCityWalkable(Math.floor(pose.x),Math.floor(pose.z))
     if(key==='Enter'){
       const place=CITY_PLACES.find(p=>p.door[0]===cell[0] && p.door[1]===cell[1])
-      if(place)go(place)
+      if(place)visit(place)
       return
     }
     const direction={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[key]
@@ -183,6 +197,12 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     ground=new T.Mesh(new T.PlaneGeometry(200,200),new T.MeshStandardMaterial({color:'#d4d5c6',roughness:1}))
     ground.rotation.x=-Math.PI/2;ground.position.y=-.444;ground.receiveShadow=true;scene.add(ground)
     architecture=createCityArchitecture();scene.add(architecture.root)
+    for(const place of CITY_PLACES){
+      const entry=architecture.hits.find(hit=>hit.place===place)
+      const anchor=entry?entry.box.getCenter(new T.Vector3()):new T.Vector3(18.15,.65,6.48)
+      if(entry)anchor.y=entry.box.max.y
+      anchors.set(place.code,anchor)
+    }
     const projected=new T.Vector3()
     actors=createCityActors(scene,createSceneFoley(canvas),(x,z)=>{
       projected.set(x,.35,z).project(camera)
@@ -199,7 +219,7 @@ export function createCityScene(canvas,onFailure,onIdentify=()=>{}){
     document.addEventListener('visibilitychange',resume);canvas.addEventListener('webglcontextlost',contextLost)
     resume()
   }catch(error){dispose();throw error}
-  return {setState,tap,pickPlace,focusPlace,keyboard,orbit,pan,floorPoint,setZoom,view,free(){following=false},dispose,
+  return {setState,tap,visit,pickPlace,focusPlace,keyboard,orbit,pan,floorPoint,setZoom,view,free(){following=false},dispose,
     project(x,y,z){const p=new T.Vector3(x,y,z).project(camera);return {x:(p.x+1)*width/2,y:(1-p.y)*height/2}},
     get pose(){return actors.pose},get stats(){return renderer.info.render},get scene(){return scene}}
 }

@@ -19,7 +19,7 @@ function contarCor(canvas, r, g, b) {
 }
 
 function testar() {
-  let t = 1000, proximo = 0, chamados = 0, sons = 0, toques = 0
+  let t = 1000, proximo = 0, chamados = 0, sons = 0, toques = 0, cuidados = 0
   const pendentes = new Map()
   const movimento = new EventTarget()
   movimento.matches = true
@@ -40,7 +40,7 @@ function testar() {
   const root = createRoot(host)
   function mostrar(action, actionKey = 1) {
     flushSync(() => root.render(<PetCanvas pet={{ ...pet, action, actionKey }}
-      onCall={() => { chamados++ }} onPoke={() => { toques++ }} />))
+      onCall={() => { chamados++ }} onPoke={() => { toques++ }} onInspect={() => { cuidados++ }} />))
   }
   mostrar('escovar')
   const canvas = host.querySelector('canvas')
@@ -49,18 +49,26 @@ function testar() {
   avancar(3000)
   conferir(!pendentes.size && canvas.toDataURL() === escovado, 'palco reduzido continuou animando')
   const rect = canvas.getBoundingClientRect()
-  canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: rect.left + 2, clientY: rect.top + 2 }))
+  const dedo = { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 }
+  const noFundo = { ...dedo, clientX: rect.left + 2, clientY: rect.top + 2 }
+  canvas.dispatchEvent(new PointerEvent('pointerdown', noFundo))
+  conferir(chamados === 0, 'pressionar o fundo ainda permite cancelar')
+  canvas.dispatchEvent(new PointerEvent('pointerup', noFundo))
   conferir(chamados === 1 && !sons && canvas.toDataURL() === escovado, 'chamado antecipou a confirmação da tela')
-  canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+  canvas.dispatchEvent(new PointerEvent('pointerup', dedo))
   const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
   let pe = pixels.length - 4
   while (pe >= 0 && !(pixels[pe] === 212 && pixels[pe + 1] === 59 && pixels[pe + 2] === 184)) pe -= 4
   conferir(pe >= 0, 'corpo ausente')
-  canvas.dispatchEvent(new PointerEvent('pointerdown', {
-    bubbles: true,
+  const noPet = {
+    ...dedo,
     clientX: rect.left + ((pe / 4) % canvas.width + 0.5) * rect.width / canvas.width,
     clientY: rect.top + (Math.floor(pe / 4 / canvas.width) + 0.5) * rect.height / canvas.height,
-  }))
+  }
+  canvas.dispatchEvent(new PointerEvent('pointerdown', noPet))
+  conferir(cuidados === 0, 'cuidados abriram antes de soltar')
+  canvas.dispatchEvent(new PointerEvent('pointerup', noPet))
+  conferir(cuidados === 1, 'um toque no animal deve abrir os cuidados')
   conferir(toques === 1 && chamados === 1, 'tocar no animal chamou o servidor pelo cenário')
   mostrar('chamar')
   conferir(contarCor(canvas, 255, 216, 107) > 0 && canvas.toDataURL() !== escovado, 'chamado sem resposta estática')

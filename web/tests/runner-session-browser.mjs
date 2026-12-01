@@ -90,8 +90,9 @@ test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeo
     const page = await browser.newPage({ ...devices['Pixel 7'], deviceScaleFactor: 1, serviceWorkers: 'block' })
     await page.addInitScript((value) => localStorage.setItem('casal.token', value), token)
     await page.goto(vite.resolvedUrls.local[0] + 'jogos')
+    await page.getByRole('link', { name: 'Corrida', exact: true }).tap()
     await page.locator('.runner-frame canvas[data-render="3d"]').waitFor()
-    await page.getByRole('link', { name: 'Jogos' }).waitFor()
+    await page.getByRole('link', { name: 'Voltar ao fliperama' }).waitFor()
     const posted = []
     page.on('request', (r) => {
       if (r.method() === 'POST' && r.url().endsWith('/api/pet/game')) posted.push(r.postDataJSON())
@@ -108,8 +109,7 @@ test('corrida inteira com API real, energia e prêmio gravados uma vez', { timeo
       {},
       { timeout: 45000 }
     )
-    await page.getByRole('button', { name: 'Bolinha', exact: true }).tap()
-    await page.getByRole('button', { name: 'Corrida', exact: true }).tap()
+    await page.getByRole('button', { name: 'Pausar corrida' }).tap()
     await page.getByText('Corrida pausada').waitFor()
     await page.getByRole('button', { name: 'Continuar corrida' }).tap()
     await page.evaluate(() => {

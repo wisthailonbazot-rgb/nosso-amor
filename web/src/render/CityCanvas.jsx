@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import Icon from '../components/Icon'
+import '../world/cityWorld.css'
 import {drawPet} from './PetCanvas'
 import {sampleWalk} from '../world/cityWalkMotion'
 import {createCityPetStop,createCityStopFoley} from '../world/cityPetStop'
@@ -13,10 +14,17 @@ import {
   CITY_ROWS,
   CITY_START,
   cityPath,
-  cityPlaceAt,
+  cityStopAvailable,
+
   isCityWalkable,
   nearestCityWalkable,
 } from './cityMap'
+
+const avatarDefaults = {
+  skin:'#eec1a2',hair_style:'curto',hair_color:'#2b1b12',eye_color:'#3b2a20',
+  top:'camiseta',top_color:'#5b8def',bottom:'jeans',bottom_color:'#3c5a99',
+  shoes:'tenis',shoes_color:'#f0f0f0',
+}
 
 const TW = 40
 const TH = 20
@@ -156,6 +164,12 @@ function drawBuilding(p, place) {
   box(p,place.x+place.w/2-.35,faceY,.7,.08,0,1.1,'#5b4138')
   box(p,place.x+.55,faceY+.03,.68,.07,.72,.52,'#bde0e5')
   box(p,place.x+place.w-1.23,faceY+.03,.68,.07,.72,.52,'#bde0e5')
+  if (place.code==='mercado' || place.code==='petshop') {
+    const stripe=(place.w-.5)/7
+    for(let i=0;i<7;i++){
+      box(p,place.x+.25+i*stripe,faceY,stripe,.30,1.27,.14,i%2?'#fff0d0':place.roof,null)
+    }
+  }
 }
 
 function drawStatic(canvas) {
@@ -185,14 +199,18 @@ function drawStatic(canvas) {
   for (const [x,y] of [[9,3],[12,5],[8,10],[12,13]]) scenery.push({depth:x+y+1,draw:()=>drawLamp(p,x,y)})
   scenery.sort((a,b)=>a.depth-b.depth).forEach((item)=>item.draw())
 
-  p.ctx.textAlign='center';p.ctx.textBaseline='bottom';p.ctx.font='800 13px "Baloo 2", sans-serif'
-  for(const place of CITY_PLACES){
-    const [x,y]=project(place.x+place.w/2,place.y,2.35)
-    const width=Math.max(62,p.ctx.measureText(place.name).width+12)
-    p.rect(x-width/2,y-18,width,18,'#fff8e8')
-    p.ctx.fillStyle='#382d3c';p.ctx.fillText(place.name,x,y-3)
-  }
 }
+
+// Match the painted roof and both visible walls, in reverse painter order.
+const lots=[...CITY_PLACES].sort((a,b)=>(b.x+b.y+b.w+b.d)-(a.x+a.y+a.w+a.d)).map(place=>{
+  const edge=place.outdoor?0:.12, top=place.outdoor?.02:2.04
+  const x=place.x-edge,y=place.y-edge,r=place.x+place.w+edge,d=place.y+place.d+edge
+  const outline=new Path2D()
+  const points=[project(x,y,top),project(r,y,top),project(r,y,0),project(r,d,0),project(x,d,0),project(x,d,top)]
+  points.forEach(([sx,sy],i)=>i?outline.lineTo(sx,sy):outline.moveTo(sx,sy))
+  outline.closePath()
+  return {place,outline,pin:project((x+r)/2,(y+d)/2,top)}
+})
 
 function savedPosition() {
   try {
@@ -202,17 +220,18 @@ function savedPosition() {
   return CITY_START
 }
 
-export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet,onPlanStop}) {
+export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet,onPlanStop,onSelectPlace,selectedCode}) {
   const latest=useRef(null)
   latest.current={walk,pet}
   const staticRef=useRef(null)
   const movingRef=useRef(null)
-  const stateRef=useRef({position:savedPosition(),path:[],step:0,from:null,to:null,started:0,route:''})
-  const navigate=useNavigate()
+  const stateRef=useRef({position:savedPosition(),path:[],step:0,from:null,to:null,started:0})
+
 
   useEffect(()=>{ drawStatic(staticRef.current) },[])
 
   useEffect(()=>{
+    const mine={...avatarDefaults,...avatar},partner={...avatarDefaults,...partnerAvatar}
     const canvas=movingRef.current
     const foley=createSceneFoley(canvas), stopPose=createCityPetStop(), soundPose=createCityStopFoley(foley)
     const p=new Painter(canvas);p.resize(WIDTH,HEIGHT)
@@ -224,7 +243,7 @@ export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet
       try {
       const state=stateRef.current
       const {walk,pet}=latest.current
-      if(walk){state.path=[];state.route='';state.from=null}
+      if(walk){state.path=[];state.from=null}
       if(state.path.length>1 && state.step<state.path.length-1){
         if(!state.from){state.from=state.path[state.step];state.to=state.path[state.step+1];state.started=now}
         const progress=Math.min(1,(now-state.started)/170)
@@ -233,8 +252,7 @@ export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet
           state.step+=1;state.position=[...state.to];state.from=null;state.to=null
           if(state.step>=state.path.length-1){
             try{localStorage.setItem('casal.city.position',JSON.stringify(state.position))}catch{/* sem espaco */}
-            const route=state.route;state.route='';state.path=[]
-            if(route) navigate(route)
+            state.path=[]
           }
         }
       }
@@ -261,7 +279,7 @@ export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet
         actors.push({depth:pos[0]+pos[1],draw:()=>{
           const [px,py]=project(pos[0]+.5,pos[1]+.5,.06), bob=Math.sin(now/110)*1.2
           p.ctx.fillStyle='rgba(45,31,49,.24)';p.ctx.beginPath();p.ctx.ellipse(px,py+2,12,5,0,0,Math.PI*2);p.ctx.fill()
-          drawAvatar(p,partnerAvatar,px-20,py-55+bob)
+          drawAvatar(p,partner,px-20,py-55+bob)
           if(partnerName){p.ctx.textAlign='center';p.ctx.font='800 10px "Nunito", sans-serif';p.ctx.fillStyle='#fff8e8';p.ctx.fillText(partnerName,px,py-58+bob)}
         }})
       }
@@ -289,7 +307,7 @@ export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet
       actors.push({depth:col+row-.99,draw:()=>{
         const bob=state.path.length || leader?.moving ? Math.sin(now/85)*1.4 : 0
         p.ctx.fillStyle='rgba(45,31,49,.28)';p.ctx.beginPath();p.ctx.ellipse(x,y+2,14,6,0,0,Math.PI*2);p.ctx.fill()
-        if(avatar) drawAvatar(p,avatar,x-20,y-55+bob)
+        if(avatar) drawAvatar(p,mine,x-20,y-55+bob)
         else { p.rect(x-7,y-30,14,25,'#e8879b');p.rect(x-9,y-40,18,14,'#f0c8ad') }
       }})
       actors.sort((a,b)=>a.depth-b.depth).forEach((actor)=>actor.draw())
@@ -304,30 +322,39 @@ export default function CityCanvas({avatar,partnerAvatar,partnerName='',walk,pet
     // síncrono impede a camada móvel de nascer vazia até o próximo foco.
     render(performance.now())
     return()=>{alive=false;cancelAnimationFrame(frame);foley.dispose()}
-  },[avatar,partnerAvatar,partnerName,navigate])
+  },[avatar,partnerAvatar,partnerName])
 
-  function walkTo(target, route='') {
+  function walkTo(target) {
     const current=nearestCityWalkable(Math.round(stateRef.current.position[0]),Math.round(stateRef.current.position[1]))
     const path=cityPath(current,target)
-    stateRef.current={...stateRef.current,position:current,path,step:0,from:null,to:null,started:0,route}
-    if(path.length<=1&&route) navigate(route)
+    stateRef.current={...stateRef.current,position:current,path,step:0,from:null,to:null,started:0}
   }
 
+  function choose(place){
+    if(walk){onPlanStop?.(place.code);return}
+    walkTo(place.door)
+    onSelectPlace(place)
+  }
   function pointer(event) {
     const rect=event.currentTarget.getBoundingClientRect()
     const x=(event.clientX-rect.left)*(WIDTH/rect.width)
     const y=(event.clientY-rect.top)*(HEIGHT/rect.height)
     const cell=unproject(x,y)
-    const place=cityPlaceAt(...cell)
-    if(walk){if(place)onPlanStop?.(place.code);return}
-    if(place) walkTo(place.door,place.route)
-    else walkTo(nearestCityWalkable(...cell))
+    const ctx=event.currentTarget.getContext('2d')
+    const hit=lots.find(lot=>ctx.isPointInPath(lot.outline,x,y))
+    if(hit)choose(hit.place)
+    else if(!walk)walkTo(nearestCityWalkable(...cell))
   }
 
   return (
     <div className="city-map" style={{aspectRatio:`${WIDTH}/${HEIGHT}`}}>
       <canvas ref={staticRef} width={WIDTH} height={HEIGHT} aria-hidden="true" />
-      <canvas ref={movingRef} width={WIDTH} height={HEIGHT} onPointerUp={pointer} aria-label="Mapa do bairro; toque na rua para caminhar ou em um prédio para entrar" />
+      <canvas ref={movingRef} width={WIDTH} height={HEIGHT} onClick={pointer} aria-hidden="true" />
+      {lots.map(({place,pin})=><button type="button" className="city-pin" key={place.code}
+        aria-pressed={walk?undefined:selectedCode===place.code} disabled={!cityStopAvailable(walk,place.code)}
+        aria-label={place.name} title={place.name} data-place={place.code}
+        style={{left:pin[0]/WIDTH*100+'%',top:pin[1]/HEIGHT*100+'%'}}
+        onClick={()=>choose(place)}><Icon name={place.icon} size={16}/><span>{place.name}</span></button>)}
     </div>
   )
 }

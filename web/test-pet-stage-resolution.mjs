@@ -2,6 +2,25 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createGardenResolution } from './src/world/petStageResolution.js'
 
+test('corpo inteiro alivia carga sustentada, mantém o piso e recupera nitidez gradualmente', () => {
+  const quality = createGardenResolution()
+  const ratio = () => quality.ratio(390, 440, 3)
+  for (let i = 0; i < 6; i++) {
+    quality.update(false, 100, ratio())
+    for(let j = 0; j < 8; j++) quality.update(false, 33, ratio())
+  }
+  assert.equal(ratio(), 1.65)
+  for(let i = 0; i < 120; i++) quality.update(false, 85, ratio())
+  assert.equal(ratio(), 1)
+  quality.update(true, 33, ratio())
+  quality.update(false, 33, ratio())
+  assert.equal(ratio(), 1)
+  for(let i = 0; i < 180; i++) quality.update(false, 33, ratio())
+  assert.equal(ratio(), 1.2)
+  for(let i = 0; i < 720; i++) quality.update(false, 33, ratio())
+  assert.equal(ratio(), 1.65)
+})
+
 test('o rosto usa a resolução física dentro do orçamento de pixels', () => {
   const quality = createGardenResolution()
   const ratio = () => quality.ratio(375, 347, 2.625)

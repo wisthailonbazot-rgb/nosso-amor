@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { createPetFrameLoop } from './petFrameLoop.js'
+import { consumeMapTap } from '../lib/mapTap'
 import { Painter, mix } from './pixel'
 import { desenharCena, desenharFrente, desenharLambida, periodoDe } from './petCena'
 import { CHAO_FUNDO, criarPalco, enquadrar } from './petPalco'
@@ -468,7 +470,7 @@ function bolha(cx, cy, d) {
 }
 
 // ------------------------------------------------------------------ componente
-export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, preencher = false }) {
+export default function PetCanvas({ pet, onPoke, onCall, onInspect, arrastando = false, preencher = false }) {
   const ref = useRef(null)
   // `res` = quantas vezes a caixa de referencia (128x108) o desenho tem de
   // resolucao; `zoom` = a ampliacao INTEIRA que o CSS aplica em cima; `altura`
@@ -548,7 +550,8 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
       const alturaRef = preencher
         ? Math.max(108, Math.ceil(pai.clientHeight / (melhor.res * melhor.zoom)))
         : 108
-      setVista({ res: melhor.res, zoom: melhor.zoom, altura: alturaRef })
+      setVista(atual => atual.res === melhor.res && atual.zoom === melhor.zoom && atual.altura === alturaRef
+        ? atual : { res: melhor.res, zoom: melhor.zoom, altura: alturaRef })
     }
     medir()
     const obs = new ResizeObserver(medir)
@@ -564,24 +567,29 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
   // `setState` por movimento re-renderizaria a arvore dezenas de vezes por
   // segundo, reiniciando o laco de desenho no meio da animacao.
   const olhar = useRef({ dx: 0, dy: 0, ate: 0 })
-  const afago = useRef({ forca: 0, andado: 0, ultimo: 0, premiado: 0 })
+  const afago = useRef({ forca: 0, andado: 0, ultimo: 0 })
   const palcoRef = useRef(null)
   const repintarRef = useRef(null)
-  const toqueNoCenario = useRef(false)
+  const ultimoPet = useRef(pet)
+  const atualizarPet = useRef(null)
+  useLayoutEffect(() => {
+    ultimoPet.current = pet
+    atualizarPet.current?.()
+  }, [pet])
+  const petTap = useRef(null)
 
   useEffect(() => {
     palcoRef.current = {
-      cerebro: criarPalco(), motor: criarAnimacaoPet(), chamado: null,
+      cerebro: criarPalco(), motor: criarAnimacaoPet(), tempo: 0, chamado: null,
       pos: { x: 0.5, z: 0.55, virado: 1, acao: null, lambida: 0 },
     }
     reacao.current = { ate: 0, acao: null }
     olhar.current.ate = 0
-    afago.current = { forca: 0, andado: 0, ultimo: 0, premiado: 0 }
+    afago.current = { forca: 0, andado: 0, ultimo: 0 }
   }, [pet.id, pet.species])
 
+  const crescimento = crescimentoDe(pet)
   useEffect(() => {
-    let frame = 0
-    let vencimento = 0
     const movimento = preferenciaDeMovimento()
     const canvas = ref.current
     const painter = new Painter(canvas)
@@ -602,7 +610,7 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
     // cauda pra fora. Aqui a altura e a largura do bicho sao estimadas a partir
     // do plano do corpo, e a escala e a maior que ainda cabe no palco — entao
     // cada especie enche a tela ate onde da, sozinha.
-    const medida = planoDe(pet.species || 'gato', crescimentoDe(pet), 1)
+    const medida = planoDe(pet.species || 'gato', crescimento, 1)
     const alturaU = medida.pernaA + medida.corpoA * 1.15
       + medida.cabecaA * (medida.orelha === 'longa' ? 2.15 : 1.5)
     const larguraU = medida.corpoL + medida.caudaL * 0.8 + medida.cabecaL
@@ -610,13 +618,12 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
     // O cerebro do palco: ele anda, vira de lado, faz truque e vem no vidro.
     // Fica FORA do estado do React porque muda a cada quadro.
     const palco = palcoRef.current
-    let ultimo = 0
-    const paint = (t) => {
-      // O timestamp do primeiro RAF pode preceder a pintura síncrona.
-      t = Math.max(ultimo, t)
+    const paint = (agora, delta) => {
+      const pet = ultimoPet.current
+      const dt = Math.min(60, delta)
+      if (!movimento?.matches) palco.tempo += dt
+      const t = palco.tempo
       painter.clear()
-      const dt = ultimo ? Math.min(120, t - ultimo) : 16
-      ultimo = t
       const r = reacao.current
       const ol = olhar.current
       // O olhar volta ao normal sozinho depois que o dedo sai: ficar congelado
@@ -634,14 +641,14 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
       // mesmo jeito — o que ele não faz é sair correndo estando doente ou
       // faminto.
       const quieto = !!pet.sick || ['triste', 'faminto', 'imundo', 'sonolento'].includes(pet.mood)
-      const reagindo = !pet.action && r.ate > t
-      const atual = reagindo ? { ...pet, action: r.acao, actionKey: r.ate } : { ...pet }
+      const reagindo = !pet.action && r.ate > agora
+      const atual = reagindo ? { ...pet, action: r.acao, actionKey: r.chave ?? r.ate } : { ...pet }
       const acao = acaoDe(atual)
       const chamado = acao === 'chamar' ? atual.actionKey ?? true : null
       if (chamado !== null && chamado !== palco.chamado && !quieto && !reduzido) palco.cerebro.chamar()
       palco.chamado = chamado
-      const parado = quieto || reduzido || acao === 'escovar' || !!pet.prop
-      if (!parado) palco.pos = palco.cerebro.passo(t, dt)
+      const parado = quieto || reduzido || reagindo || (pet.action && acao !== 'chamar') || !!pet.prop
+      if (!parado && dt > 0) palco.pos = palco.cerebro.passo(t, dt)
       const pos = palco.pos
       const enq = enquadrar(pos, { w: painter.w, h: painter.h, escalaBase: escalaCena })
 
@@ -726,39 +733,20 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
           virado: pos.virado,
         })
       }
+      if (!reduzido) return 0
+      if (r.ate > agora) return r.ate - agora + 1
     }
-    const loop = (t) => {
-      paint(t)
-      if (!movimento?.matches) frame = requestAnimationFrame(loop)
-      else if (reacao.current.ate > t) {
-        vencimento = setTimeout(repintar, reacao.current.ate - t + 1)
-      }
-    }
-    function repintar() {
-      cancelAnimationFrame(frame)
-      clearTimeout(vencimento)
-      loop(performance.now())
-    }
-
-    // Um quadro DESENHADO NA HORA, antes de pedir o primeiro `requestAnimationFrame`.
-    //
-    // O motivo apareceu na bancada: `requestAnimationFrame` nao roda em aba que
-    // o navegador nao esta compondo (segundo plano, celular com a tela travada,
-    // app aberto e minimizado). Sem este desenho imediato, quem volta pro app
-    // encontra um retangulo VAZIO ate o navegador resolver animar de novo — e
-    // o cenario parece quebrado, quando na verdade so nao chegou a ser pintado.
-    repintarRef.current = () => { if (movimento?.matches) repintar() }
-    movimento?.addEventListener('change', repintar)
-    repintar()
+    const loop = createPetFrameLoop(canvas, paint, 30, () => { petTap.current = null })
+    repintarRef.current = loop.refresh
+    atualizarPet.current = () => movimento?.matches ? loop.paintNow() : loop.refresh()
+    movimento?.addEventListener('change', loop.paintNow)
+    loop.paintNow()
     return () => {
-      movimento?.removeEventListener('change', repintar)
-      repintarRef.current = null
-      clearTimeout(vencimento)
-      cancelAnimationFrame(frame)
+      movimento?.removeEventListener('change', loop.paintNow)
+      repintarRef.current = atualizarPet.current = null
+      loop.dispose()
     }
-    // `res` entra aqui: sem ele o canvas continuaria no tamanho antigo depois de
-    // a medida mudar, e o desenho sairia recortado.
-  }, [pet, res, altura])
+  }, [pet.id, pet.species, crescimento, res, altura])
 
   /**
    * Toque no bichinho.
@@ -803,19 +791,13 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
     return y > by + m.corpoA * 0.25 ? 'rolar' : 'feliz'
   }
 
-  /**
-   * O dedo passeando: ele acompanha com o olhar, e ARRASTAR EM CIMA DELE e
-   * carinho.
-   *
-   * O afago e por DISTANCIA percorrida, nao por tempo parado — e a diferenca
-   * entre "a mao esta encostada" e "a mao esta fazendo carinho", que e
-   * exatamente o gesto do Kinectimals. A cada trecho andado ele reage; e de
-   * tanto em tanto o carinho vira o carinho DE VERDADE, o do servidor, que tem
-   * o descanso de sempre (decisao travada: carinho nao pode ser botao sem
-   * consequencia). A recusa por descanso nao vira erro — a reacao continua.
+  /** O primeiro trecho do arraste registra o afago. Os demais animam o mesmo gesto.
    */
   function mover(e) {
     if (!ref.current) return
+    const tap = petTap.current
+    if (!e.isPrimary || (tap && tap.id !== e.pointerId)) return
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap.moved = true
     const d = direcao(e)
     olhar.current = { ...d, ate: Date.now() + 2600 }
     const apertado = e.buttons > 0 || e.pointerType === 'touch'
@@ -827,7 +809,7 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
     // sequencia de carinhos, a reacao de "feliz" ficava por cima da cena de
     // comer, e ainda saia uma chamada de carinho no servidor que a pessoa nunca
     // pediu. Quem esta com a mao ocupada nao esta fazendo carinho.
-    if (arrastando || toqueNoCenario.current || !regiaoDoToque(e)) return
+    if (arrastando || !tap || tap.fundo || !regiaoDoToque(e)) return
     const af = afago.current
     const agora = performance.now()
     const dist = af.ultimo ? Math.hypot(e.clientX - af.px, e.clientY - af.py) : 0
@@ -839,43 +821,52 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
     if (af.andado > 30) {
       af.andado = 0
       af.forca = Math.min(1.6, af.forca + 0.5)
-      if (!pet.sick) reacao.current = { ate: agora + 1200, acao: 'feliz' }
+      if (!pet.sick) reacao.current = { ate: agora + 1200, acao: 'feliz', chave: tap.inicio }
       repintarRef.current?.()
       // O carinho de verdade nao e a cada trechinho: seria uma chuva de
       // chamadas no servidor enquanto o dedo anda.
-      if (agora - af.premiado > 4000) {
-        af.premiado = agora
+      if (!tap.stroked) {
+        tap.stroked = true
         window.casalSound?.('pet', `${pet.species}:${pet.sick ? 'doente' : 'feliz'}`)
         onPoke?.('carinho')
       }
     }
   }
 
-  function soltar() {
-    toqueNoCenario.current = false
+  function soltar(e) {
+    const tap = petTap.current
+    if (!tap || tap.id !== e.pointerId) return
+    petTap.current = null
+    if (!tap.moved && e.type === 'pointerup' && !arrastando &&
+        Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= 8) {
+      if (tap.fundo) {
+        if (onCall) onCall()
+        else {
+          reacao.current = { ate: performance.now() + 850, acao: pet.sick ? 'doente' : 'chamar' }
+          repintarRef.current?.()
+          window.casalSound?.('pet', `${pet.species}:feliz`)
+        }
+      } else if (onInspect) {
+        consumeMapTap(e)
+        onInspect()
+      }
+    }
     afago.current.ultimo = 0
     afago.current.andado = 0
   }
 
   function tocar(e) {
     const canvas = ref.current
-    if (!canvas || arrastando) return
+    if (!canvas || arrastando || petTap.current) return
+    if (!e.isPrimary || e.button !== 0) return
     olhar.current = { ...direcao(e), ate: Date.now() + 2600 }
     // Tocar LONGE dele e chamar; tocar NELE e mexer com ele. E o mesmo gesto
     // com dois sentidos, separados pela distancia — que e como funciona com
     // bicho de verdade.
     const regiao = regiaoDoToque(e)
-    if (!regiao) {
-      toqueNoCenario.current = true
-      if (onCall) {
-        onCall()
-        return
-      }
-      reacao.current = { ate: performance.now() + 850, acao: pet.sick ? 'doente' : 'chamar' }
-      repintarRef.current?.()
-      window.casalSound?.('pet', `${pet.species}:feliz`)
-      return
-    }
+    petTap.current = { id: e.pointerId, x: e.clientX, y: e.clientY, inicio: performance.now(), fundo: !regiao, moved: false }
+    try { canvas.setPointerCapture?.(e.pointerId) } catch { /* ponteiro já solto */ }
+    if (!regiao) return
     afago.current.px = e.clientX
     afago.current.py = e.clientY
     afago.current.ultimo = performance.now()
@@ -895,7 +886,8 @@ export default function PetCanvas({ pet, onPoke, onCall, arrastando = false, pre
       onPointerMove={mover}
       onPointerUp={soltar}
       onPointerCancel={soltar}
-      onPointerLeave={soltar}
+      onLostPointerCapture={soltar}
+      onPointerLeave={e => { if (!ref.current?.hasPointerCapture?.(e.pointerId)) soltar(e) }}
       aria-label={`${pet.species_name || 'bichinho'} ${pet.mood || ''}`}
     />
   )

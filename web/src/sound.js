@@ -197,9 +197,10 @@ export function installSounds() {
   document.addEventListener('click', (e) => {
     const respondeu = gestoComVoz
     gestoComVoz = false
-    const el = e.target.closest('button,a')
-    // O botão de carinho já respondeu pelo pet no mesmo gesto.
-    if (!el || respondeu) return
+    const el = e.target.closest?.('button,a')
+    // O caminho do evento conserva a cena mesmo quando a ação desmonta o botão.
+    if (!el || respondeu || e.composedPath().some(node =>
+      node.hasAttribute?.('data-album-audio') || node.hasAttribute?.('data-game-audio'))) return
     const text = (el.textContent || '').toLowerCase()
     playSound(text.includes('comprar') || text.includes('coração') ? 'coin' : el.tagName === 'A' ? 'nav' : 'tap')
   })

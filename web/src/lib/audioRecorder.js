@@ -85,7 +85,7 @@ function stopTracks(stream) {
   try { stream?.getTracks?.().forEach((track) => track.stop()) } catch { /* ja parou */ }
 }
 
-async function createPcmRecorder(stream, preparedContext = null) {
+export async function createPcmRecorder(stream, preparedContext = null) {
   const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext
   if (!AudioContextClass) throw new Error('AudioContext indisponível')
 

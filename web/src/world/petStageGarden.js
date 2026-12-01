@@ -55,7 +55,8 @@ export function makeGarden(scene, renderer, refresh) {
     stone: new THREE.IcosahedronGeometry(0.5,2),
     spray: new THREE.PlaneGeometry(1,1),
     leaf: bladeGeometry(),
-    petal: new THREE.SphereGeometry(0.5,6,4),
+    // Essas pétalas têm poucos pixels de espessura mesmo na câmera próxima.
+    petal: new THREE.SphereGeometry(0.5,6,2),
     post: new THREE.CylinderGeometry(0.42,0.52,1,8),
     plank: new THREE.BoxGeometry(1,1,1),
     stem: new THREE.CylinderGeometry(0.36,0.5,1,5),
@@ -78,7 +79,11 @@ export function makeGarden(scene, renderer, refresh) {
     transform.scale.set(w,h,d)
     transform.rotation.set(rx,ry,rz,'YXZ')
     transform.updateMatrix()
-    const key = shape + material.id
+    // A câmera vê apenas uma parte dos canteiros. Separar a vegetação por
+    // trecho permite ao Three descartar trechos inteiros ao girar a vista.
+    const patch = shape === 'leaf' || shape === 'petal' || shape === 'spray'
+      ? `:${Math.floor(x / 6)}:${Math.floor(z / 6)}` : ''
+    const key = shape + material.id + patch
     if (!batches.has(key)) batches.set(key, {shape, material, list: []})
     batches.get(key).list.push([transform.matrix.clone(),color])
   }
@@ -245,7 +250,9 @@ export function makeGarden(scene, renderer, refresh) {
       mesh.setMatrixAt(index,matrix)
       mesh.setColorAt(index,tint.set(color))
     })
-    mesh.castShadow = shape !== 'stem'
+    // O animal, árvores e objetos projetam sombra. A vegetação rasteira
+    // continua recebendo essa sombra sem repetir suas milhares de faces.
+    mesh.castShadow = !['stem','petal','leaf','rock'].includes(shape)
     mesh.receiveShadow = true
     root.add(mesh)
   }

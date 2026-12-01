@@ -23,6 +23,7 @@ import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
@@ -236,7 +237,10 @@ def save_video(upload: UploadFile) -> dict:
             pass
 
 
-def save_image(upload: UploadFile) -> dict:
+ALBUM_DIRECTORY = ".album"
+
+
+def save_image(upload: UploadFile, *, album_key: UUID | None = None) -> dict:
     """Guarda uma foto, já reduzida, e devolve o nome dela e o da miniatura."""
     data = _read_limited(upload)
     try:
@@ -253,17 +257,25 @@ def save_image(upload: UploadFile) -> dict:
     if image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
 
-    os.makedirs(STORAGE_DIR, exist_ok=True)
+    directory = Path(STORAGE_DIR)
     name = _random_name("jpg")
+    if album_key is not None:
+        directory /= ALBUM_DIRECTORY
+        name = f"album_{album_key.hex}_{name}"
+    directory.mkdir(parents=True, exist_ok=True)
     thumb_name = f"thumb_{name}"
 
     full = image.copy()
     full.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE), Image.LANCZOS)
-    full.save(os.path.join(STORAGE_DIR, name), "JPEG", quality=86, optimize=True)
-
     thumb = image.copy()
     thumb.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE), Image.LANCZOS)
-    thumb.save(os.path.join(STORAGE_DIR, thumb_name), "JPEG", quality=80, optimize=True)
+    try:
+        full.save(directory / name, "JPEG", quality=86, optimize=True)
+        thumb.save(directory / thumb_name, "JPEG", quality=80, optimize=True)
+    except Exception:
+        for filename in (name, thumb_name):
+            (directory / filename).unlink(missing_ok=True)
+        raise
 
     return {"path": name, "thumb": thumb_name, "width": full.width, "height": full.height}
 

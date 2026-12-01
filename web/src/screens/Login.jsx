@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import Icon from '../components/Icon'
 import { api } from '../api'
 import { useStore } from '../store'
 
@@ -19,12 +20,12 @@ export default function Login() {
         // Sao duas pessoas: nao faz sentido digitar login. Escolhe no botao.
         if (data.users.length === 1) setSlug(data.users[0].slug)
       })
-      .catch(() => setError('Nao consegui falar com o servidor.'))
+      .catch(() => setError('Não consegui falar com o servidor.'))
   }, [])
 
   async function submit(event) {
     event.preventDefault()
-    if (!slug) return setError('Escolha quem esta entrando.')
+    if (!slug) return setError('Escolha quem está entrando.')
     setBusy(true)
     setError('')
     try {
@@ -36,15 +37,16 @@ export default function Login() {
   }
 
   return (
-    <div className="login-wrap">
-      <div className="login-logo">💜</div>
-      <h1 className="center" style={{ margin: '0 0 4px', fontSize: 24 }}>
+    <div className="arrival-screen"><div className="login-wrap">
+      <div className="arrival-seal"><Icon name="home" size={26}/></div>
+      <h1 className="center">
         {config?.app_name || 'Nosso app'}
       </h1>
+      {import.meta.env.VITE_PERSONAL_ALBUM_URL &&
+        <p className="center"><a className="btn-primary" rel="noreferrer" href={import.meta.env.VITE_PERSONAL_ALBUM_URL}>Abrir meu álbum pessoal</a></p>}
       <p className="center muted small" style={{ marginTop: 0, marginBottom: 26 }}>
-        só nós dois aqui
+        {import.meta.env.VITE_PERSONAL_ALBUM_URL ? 'Para jogar na prévia, escolha um perfil de teste.' : 'Quem está chegando?'}
       </p>
-
       {error && <div className="alert alert-error">{error}</div>}
 
       <form onSubmit={submit}>
@@ -54,6 +56,7 @@ export default function Login() {
               <button
                 type="button"
                 key={u.slug}
+                aria-pressed={slug === u.slug}
                 className={`who ${slug === u.slug ? 'selected' : ''}`}
                 onClick={() => setSlug(u.slug)}
               >
@@ -78,6 +81,6 @@ export default function Login() {
           {busy ? 'Entrando…' : 'Entrar'}
         </button>
       </form>
-    </div>
+    </div></div>
   )
 }

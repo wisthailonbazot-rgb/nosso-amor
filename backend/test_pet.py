@@ -62,23 +62,6 @@ def set_stats(**values) -> None:
         db.close()
 
 
-def clear_cooldowns() -> None:
-    """Finge que as horas de descanso do brinquedo passaram.
-
-    O descanso do brinquedo e contado contra o relogio de verdade, entao nao da
-    pra simular ele empurrando `last_decay_at`. Zerar aqui e o equivalente a
-    esperar — nao pula regra nenhuma do cuidado em si.
-    """
-    db = _db()
-    try:
-        pet = pet_row(db)
-        pet.toy_cooldowns = {}
-        pet.last_petted_at = None
-        db.commit()
-    finally:
-        db.close()
-
-
 def wipe_mess() -> None:
     db = _db()
     try:
@@ -531,12 +514,15 @@ def _cuidados(check, section, ele):
 
 
 def _brinquedo_e_carinho(check, section, ele):
-    section("Bichinho — brincar cansa e o carinho tem hora")
+    section("Bichinho — brincar e fazer carinho em sequência")
 
     give_item("pet_bolinha", 1)
     set_stats(hunger=80, happiness=40, energy=80, hygiene=80)
     wipe_mess()
 
+    with _db() as db:
+        pet_row(db).toy_cooldowns = {"pet_bolinha": (utcnow() + timedelta(hours=4)).isoformat()}
+        db.commit()
     brincou = ele.post("/api/pet/play", json={"code": "pet_bolinha"})
     check("brincar funciona", brincou.status_code == 200, brincou.text)
     check("a alegria subiu", brincou.json()["pet"]["stats"]["happiness"] == 55, brincou.text)
@@ -545,54 +531,30 @@ def _brinquedo_e_carinho(check, section, ele):
     itens = ele.get("/api/pet/items").json()["items"]
     bolinha = next(i for i in itens if i["code"] == "pet_bolinha")
     check("brinquedo não some do inventário", bolinha["quantity"] == 1, str(bolinha["quantity"]))
-    check("mas fica em descanso", bolinha["ready"] is False, str(bolinha))
+    check("brinquedo legado disponível", bolinha["ready"] and bolinha["ready_at"] is None, str(bolinha))
 
     logo = ele.post("/api/pet/play", json={"code": "pet_bolinha"})
-    check("brincar de novo na hora é recusado", logo.status_code == 400, logo.text)
+    check("brincar de novo gasta energia de novo", logo.status_code == 200 and logo.json()["pet"]["stats"]["energy"] == 64, logo.text)
 
     # sem energia nao brinca
     set_stats(hunger=80, happiness=40, energy=3, hygiene=80)
-    db = _db()
-    try:
-        pet = pet_row(db)
-        pet.toy_cooldowns = {}
-        db.commit()
-    finally:
-        db.close()
     sem_forca = ele.post("/api/pet/play", json={"code": "pet_bolinha"})
     check("sem energia ele não brinca", sem_forca.status_code == 400, sem_forca.text)
 
     sem_ter = ele.post("/api/pet/play", json={"code": "pet_varinha"})
     check("brinquedo que não é seu é recusado", sem_ter.status_code == 400, sem_ter.text)
 
-    # carinho de graca, mas com hora marcada
     set_stats(hunger=80, happiness=50, energy=50, hygiene=80)
-    db = _db()
-    try:
-        pet_row(db).last_petted_at = None
-        db.commit()
-    finally:
-        db.close()
-
     carinho = ele.post("/api/pet/cuddle")
     check("carinho funciona", carinho.status_code == 200, carinho.text)
     check("e vale pouco (4 pontos)", carinho.json()["pet"]["stats"]["happiness"] == 54, carinho.text)
 
     outro = ele.post("/api/pet/cuddle")
     check(
-        "carinho não é botão infinito — tem descanso",
-        outro.status_code == 400,
+        "o segundo carinho aplica outro afago sem outro prêmio",
+        outro.status_code == 200 and outro.json()["pet"]["stats"]["happiness"] == 58 and outro.json()["coins"] == 0,
         outro.text,
     )
-    check("e a recusa explica quando volta", "min" in outro.json().get("detail", ""), outro.text)
-
-    # ---- CUIDAR PAGA (26/08)
-    #
-    # Ate aqui o bichinho so tirava dinheiro do casal, e nenhuma das coisas que
-    # se faz com ele de graca devolvia nada — cuidar era despesa e so o minigame
-    # era renda. O carinho ja tinha descanso de 4 horas, entao ele e o lugar
-    # certo pra uma renda por cuidar: a torneira ja esta fechada por um limite
-    # que existe por outro motivo.
     check(
         "o carinho paga",
         carinho.json().get("coins") == pet_router.PREMIO_CARINHO,
@@ -602,14 +564,6 @@ def _brinquedo_e_carinho(check, section, ele):
     # `match_id` dos minijogos: se a chave de duplicidade fosse o instante, dois
     # toques no mesmo segundo pagariam duas vezes.
     saldo_antes = ele.get("/api/wallet").json()["balance"]
-    db = _db()
-    try:
-        # volta o relogio do carinho, mas NAO o da janela: e o caso de dois
-        # toques dentro da mesma janela de 4 horas.
-        pet_row(db).last_petted_at = None
-        db.commit()
-    finally:
-        db.close()
     de_novo = ele.post("/api/pet/cuddle")
     check("o carinho volta a ser aceito", de_novo.status_code == 200, de_novo.text)
     check(
@@ -760,24 +714,22 @@ def _escovar_e_chamar(check, section, ele, ela):
     for route, action in ((brush, "escovar"), (call, "chamar")):
         replies = simultaneous(route)
         codes = sorted(r.status_code for r in replies)
-        check(f"só um {action} simultâneo é aceito e o outro vê o descanso", codes == [200, 409], str(codes))
+        check(f"ambos os gestos {action} são aceitos", codes == [200, 200], str(codes))
         accepted = next(r.json() for r in replies if r.status_code == 200)
         expected = {"hygiene": 4} if action == "escovar" else {}
         check(f"efeito real de {action}", accepted["applied"] == expected and accepted["xp"] == 0)
         event = accepted["pet"]["interaction"]
         check(f"cena de {action} identificada", event["action"] == action and event["id"] > 0)
         reload = ela.get("/api/pet").json()["pet"]
-        check(f"descanso de {action} compartilhado e persistido",
-              reload["care"][action]["ready_at"] == accepted["pet"]["care"][action]["ready_at"]
-              and bool(reload["care"][action]["ready_at"]))
+        check(f"{action} continua disponível na releitura", reload["care"][action]["ready_at"] is None)
         check("reabrir não repete a cena", "interaction" not in reload)
         with _db() as db:
             entries = db.query(PetInteraction).filter_by(pet_id=pet_id, action=action).all()
-            check(f"um único registro de {action}", len(entries) == 1 and entries[0].id == event["id"])
+            check(f"um registro por gesto de {action}", len(entries) == 2 and {e.id for e in entries} == {r.json()["pet"]["interaction"]["id"] for r in replies})
 
     after = ela.get("/api/pet").json()["pet"]
     check("escovar e chamar não dão XP nem gastam energia", after["xp"] == before["xp"] and
-          after["stats"] == {**before["stats"], "hygiene": 94})
+          after["stats"] == {**before["stats"], "hygiene": 98})
     check("nenhuma carteira ganhou Corações", balances == [s.get("/api/wallet").json()["balance"] for s in (ele, ela)])
     with _db() as db:
         check("nenhuma missão avançou", progress == db.query(DailyMission.id, DailyMission.progress).order_by(DailyMission.id).all())
@@ -785,23 +737,17 @@ def _escovar_e_chamar(check, section, ele, ela):
     check("descansos independentes por bichinho", all(not o["ready_at"] for o in ela.get("/api/pet").json()["pet"]["care"].values()))
     check("gesto atrasado no pet que saiu é recusado", ela.post(brush).status_code == 409)
     carinhos = simultaneous(f"/api/pet/cuddle?pet_id={outro_id}")
-    check("carinho simultâneo tem um único ganhador", sorted(r.status_code for r in carinhos) == [200, 400])
+    check("ambos os carinhos simultâneos são aceitos", sorted(r.status_code for r in carinhos) == [200, 200])
     rewarded = sum(s.get("/api/wallet").json()["balance"] for s in (ele, ela)) - sum(balances)
     check("o casal recebe apenas um prêmio de carinho", rewarded == pet_router.PREMIO_CARINHO)
     ele.post(f"/api/pet/{pet_id}/select").raise_for_status()
     set_stats(hygiene=98)
-    check("trocar e voltar mantém os dois descansos", all(ela.post(url).status_code == 409 for url in (brush, call)))
-    with _db() as db:
-        for entry in db.query(PetInteraction).filter_by(pet_id=pet_id).filter(PetInteraction.action.in_(pet_care.CARE_INTERVAL)):
-            entry.created_at -= pet_care.CARE_INTERVAL[entry.action] + timedelta(seconds=1)
-        db.commit()
-    check("depois do prazo o outro pode cuidar", all(ela.post(url).status_code == 200 for url in (brush, call)))
+    check("trocar e voltar permite cuidar imediatamente", all(ela.post(url).status_code == 200 for url in (brush, call)))
     check("escovação respeita o teto de higiene", ela.get("/api/pet").json()["pet"]["stats"]["hygiene"] == 100)
 
 
 def _jogo(check, section, ele):
     section("Bichinho — jogo de pegar a bolinha")
-    clear_cooldowns()
     set_stats(hunger=80, happiness=50, energy=80, hygiene=80)
     before = ele.get("/api/pet").json()["pet"]
     played = ele.post("/api/pet/game", json={"score": 9, "duration_ms": 12000})
@@ -815,7 +761,6 @@ def _jogo(check, section, ele):
           repeated.status_code == 200, repeated.text)
     impossible = ele.post("/api/pet/game", json={"score": 99, "duration_ms": 100})
     check("pontuação impossível é recusada", impossible.status_code == 422, impossible.text)
-    clear_cooldowns()
 
 
 def _minijogos(check, section, ele, ela):
@@ -825,7 +770,6 @@ def _minijogos(check, section, ele, ela):
 
     set_stats(hunger=90, happiness=40, energy=90, hygiene=90)
     wipe_mess()
-    clear_cooldowns()
 
     inventado = ele.post("/api/pet/game", json={"game": "xadrez", "score": 3, "duration_ms": 9000})
     check("jogo que não existe é recusado", inventado.status_code == 400, inventado.text)
@@ -1029,7 +973,6 @@ def _abandono_longo(check, section, ele):
             ele.post(f"/api/pet/mess/{m['id']}/clean")
         ele.post("/api/pet/feed", json={"code": "pet_sushi"})
         ele.post("/api/pet/bathe", json={"code": "pet_banho_kit"})
-        clear_cooldowns()
         ele.post("/api/pet/play", json={"code": "pet_bolinha"})
         ele.post("/api/pet/cuddle")
         rewind(10)  # descanso: e assim que a energia volta

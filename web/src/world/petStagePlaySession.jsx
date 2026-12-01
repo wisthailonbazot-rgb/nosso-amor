@@ -29,7 +29,7 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
     setView(blank)
     if(!id) return
     let live=true, run=null, game=null, busy='', error='', feedback='', version=0
-    let finishTimer=0, expiryTimer=0, readyTime=0, lastPhase='', pendingReturn=0, finishHere=false
+    let expiryTimer=0, lastPhase='', pendingReturn=0, finishHere=false
     const ended=new Set()
     const confirmed=()=>run?.progress?.returns || 0
     function paint() {
@@ -38,17 +38,12 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
     }
     function clearRun() {
       if(game)sceneAudio?.current?.stop()
-      clearTimeout(expiryTimer);clearTimeout(finishTimer)
-      finishTimer=0
+      clearTimeout(expiryTimer)
       if(run) remembered(run.id,null)
       run=null;game=null;lastPhase='';pendingReturn=0;finishHere=false
     }
     function finishWhenReady() {
-      if(!finishHere || !game || game.paused || confirmed()!==3 || busy || finishTimer) return
-      finishTimer=setTimeout(()=>{
-        finishTimer=0
-        mutate('finish')
-      },Math.max(0,readyTime-performance.now())+125)
+      if(finishHere && game && !game.paused && confirmed()===3 && !busy) mutate('finish')
     }
     function report() {
       if(!live || !run || !game) return
@@ -72,7 +67,7 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
       paint()
       finishWhenReady()
     }
-    function accept(next,resume=false,newlyStarted=false) {
+    function accept(next,resume=false) {
       if(!next) {clearRun();paint();return}
       if(next.pet_id!==id || next.kind!=='fetch') return
       if(next.status!=='active') {
@@ -86,9 +81,6 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
       if(run?.id!==next.id) {
         clearRun()
         run=next
-        const minimum=1000*(next.min_seconds || 6)
-        const wait=newlyStarted?minimum:Math.max(0,Math.min(minimum,Date.parse(next.ready_at)-Date.now()))
-        readyTime=performance.now()+(Number.isFinite(wait)?wait:minimum)
         game=createBallGame(latest.current.pet,{returns:confirmed(),paused:!resume,onChange:report})
         const saved=remembered(next.id)
         pendingReturn=saved===confirmed()+1 && saved<=3?saved:0
@@ -99,8 +91,6 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
         run=next
       }
       game.acceptReturns(confirmed())
-      if(newlyStarted && confirmed()===0)
-        readyTime=Math.max(readyTime,performance.now()+(next.min_seconds || 6)*1000)
       if(pendingReturn && confirmed()>=pendingReturn) {
         pendingReturn=0;error=''
         remembered(next.id,null)
@@ -153,7 +143,7 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
           verb==='start'?{pet_id:id}:verb==='finish'?{returns:3}:undefined)
         if(!live) return
         if(response.pet?.id===id) latest.current.receivePet(response.pet)
-        accept(response,verb==='start',verb==='start')
+        accept(response,verb==='start')
       } catch(e) {
         if(!live) return
         error=e.message
@@ -198,14 +188,13 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
       },toggle:()=>{
       if(!game || busy) return
       error=''
-      clearTimeout(finishTimer);finishTimer=0
       if(game.paused && confirmed()===3) finishHere=true
       game.pause(!game.paused)
     }}
     refresh()
     return ()=>{
       live=false;controls.current=null
-      clearTimeout(expiryTimer);clearTimeout(finishTimer)
+      clearTimeout(expiryTimer)
       document.removeEventListener('visibilitychange',visibility)
       window.removeEventListener('blur',leave)
       window.removeEventListener('pagehide',leave)

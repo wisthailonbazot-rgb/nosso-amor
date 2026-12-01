@@ -9,6 +9,7 @@ import { CHAO_FUNDO } from '../render/petPalco'
 export function PetStageFallback(props) {
   const background=useRef(null)
   const center=useRef(null)
+  const tap=useRef(null)
   useLayoutEffect(()=>{
     const canvas=background.current, source=center.current.querySelector('.pet-canvas')
     const paper=document.createElement('canvas'), painter=new Painter(paper)
@@ -17,8 +18,9 @@ export function PetStageFallback(props) {
       const tileWidth=source.clientWidth
       if(!width || !height || tileWidth>=width || !tileWidth) return
       const scale=Math.min(1,512/height)
-      canvas.width=Math.ceil(width*scale)
-      canvas.height=Math.ceil(height*scale)
+      const w=Math.ceil(width*scale),h=Math.ceil(height*scale)
+      if(canvas.width!==w) canvas.width=w
+      if(canvas.height!==h) canvas.height=h
       const tile=Math.max(1,Math.round(tileWidth*scale))
       painter.resize(tile,canvas.height)
       const style={periodo:periodoDe(new Date().getHours()),triste:!!props.pet.sick}
@@ -50,7 +52,21 @@ export function PetStageFallback(props) {
   },[props.pet.sick])
   return <div className="pet-garden-fallback" ref={center}>
     <canvas className="pet-garden-panorama" ref={background} aria-hidden="true"
-      onPointerDown={e=>{if(e.isPrimary && e.button===0 && !props.arrastando) props.onCall?.()}} />
+      onPointerDown={e=>{
+        if(e.isPrimary && e.button===0 && !props.arrastando) tap.current={id:e.pointerId,x:e.clientX,y:e.clientY}
+      }}
+      onPointerMove={e=>{
+        const p=tap.current
+        if(p?.id===e.pointerId && Math.hypot(e.clientX-p.x,e.clientY-p.y)>8) tap.current=null
+      }}
+      onPointerUp={e=>{
+        const p=tap.current
+        if(p?.id!==e.pointerId) return
+        tap.current=null
+        if(!props.arrastando && Math.hypot(e.clientX-p.x,e.clientY-p.y)<=8) props.onCall?.()
+      }}
+      onPointerCancel={e=>{if(tap.current?.id===e.pointerId) tap.current=null}}
+      onPointerLeave={e=>{if(tap.current?.id===e.pointerId) tap.current=null}} />
     <PetCanvas {...props} preencher />
   </div>
 }

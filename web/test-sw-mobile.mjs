@@ -476,25 +476,32 @@ test('worker instalado com rede móvel interrompida em ' + motor, { timeout: 150
     const html = '<p>Casal atualizado</p><script src="' + script + '"></script>'
     // Apenas a resposta do servidor descartável simula o próximo pacote.
     const proximoWorker = originalWorker.replace("const CACHE = '" + cacheName + "'", "const CACHE = '" + next + "'")
-    worker = proximoWorker
     routes.set('/index.html', (_req, res) => res.end(html))
     routes.set(script, (_req, res) => res.writeHead(503).end())
-    async function atualizar() {
-      return control.evaluate(async () => {
+    async function atualizar(novoWorker) {
+      // A navegação também pode consultar /sw.js. Observe o candidato antes
+      // de publicar os bytes: reg.update() pode encontrar a instalação em curso.
+      const tentativa = await control.evaluateHandle(async () => {
         const reg = await navigator.serviceWorker.getRegistration()
-        const mudanca = new Promise(resolve => {
-          reg.addEventListener('updatefound', () => {
-            const candidato = reg.installing
-            candidato.addEventListener('statechange', () => {
-              if (['activated', 'redundant'].includes(candidato.state)) resolve(candidato.state)
-            })
-          }, { once: true })
-        })
-        await reg.update()
-        return mudanca
+        const observacao = { reg, candidato: null }
+        reg.addEventListener('updatefound', () => { observacao.candidato = reg.installing }, { once: true })
+        return observacao
       })
+      worker = novoWorker
+      try {
+        await tentativa.evaluate(({reg}) => reg.update().then(() => {}))
+        const estado = await control.waitForFunction(({candidato}) => {
+          if (['activated', 'redundant'].includes(candidato?.state)) return candidato.state
+        }, tentativa, { timeout: 20000 })
+        return await estado.jsonValue()
+      } catch (erro) {
+        const estado = await tentativa.evaluate(({candidato}) => candidato?.state ?? 'sem candidato')
+        throw new Error('Atualização: ' + estado + ', respostas HTTP: ' + JSON.stringify(atualizacao), { cause: erro })
+      } finally {
+        await tentativa.dispose()
+      }
     }
-    assert.equal(await atualizar(), 'redundant')
+    assert.equal(await atualizar(proximoWorker), 'redundant')
     worker = originalWorker
     assert.equal((await navigate('/sem-rede.html')).body, 'Casal íntegro')
     let recebeu
@@ -507,8 +514,7 @@ test('worker instalado com rede móvel interrompida em ' + motor, { timeout: 150
     await cabecalhos
     routes.set(boot, (_req, res) => res.writeHead(503).end('indisponível'))
     routes.set(script, (_req, res) => res.end('window.versaoDoTeste = 2'))
-    worker = proximoWorker + '\n// repetição da atualização no servidor de teste'
-    const estado = await atualizar()
+    const estado = await atualizar(proximoWorker + '\n// repetição da atualização no servidor de teste')
     assert.equal(estado, 'activated', JSON.stringify(atualizacao))
     const pendente = await emAndamento
     console.log('Navegação iniciada antes da ativação:', pendente)
@@ -525,5 +531,16 @@ test('worker instalado com rede móvel interrompida em ' + motor, { timeout: 150
       (await (await caches.open(name)).keys()).map(r => new URL(r.url).pathname), cacheName)
     assert.deepEqual(preservadas, [boot])
     assert.equal(await cached('/index.html', 'outro-aplicativo'), 'CACHE ALHEIO')
+
+    await context.setOffline(true)
+    try {
+      assert.ok((await fetchResult('/api/privado')).error)
+      const offline = await navigate('/abertura-offline.html')
+      assert.equal(offline.body, 'Casal atualizado')
+      assert.equal(offline.versao, 2)
+      assert.deepEqual(offline.assets, [[script, 200, true]])
+    } finally {
+      await context.setOffline(false)
+    }
   })
 })

@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { createPetFrameLoop } from '../render/petFrameLoop.js'
+import { consumeMapTap } from '../lib/mapTap'
 import { acaoDe } from '../render/PetCanvas'
 import { createPetModel } from './petModel3d'
 import { makeGarden } from './petStageGarden'
@@ -21,12 +23,12 @@ export async function mountPetStage(canvas, read, fail, signal) {
   if(signal?.aborted) return
   const renderer = new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'})
   const cleanups = []
-  let disposed=false, readyToDraw=false, frame=0, previous=0, elapsed=0
+  let disposed=false, readyToDraw=false, loop=null, elapsed=0, poseTime=0
   function dispose() {
     if(disposed) return
     disposed=true
     signal?.removeEventListener('abort',dispose)
-    cancelAnimationFrame(frame)
+    loop?.dispose()
     for(const cleanup of cleanups.reverse()) cleanup()
     renderer.dispose()
     // O contexto pertence exclusivamente a esta montagem.
@@ -132,8 +134,8 @@ export async function mountPetStage(canvas, read, fail, signal) {
     toyAnchor.scale.copy(actor.scale)
     scene.add(toyAnchor)
     const throwFrom=new THREE.Vector3(), throwTo=new THREE.Vector3()
-    let visible=true, destination=false,called=false,pendingPoint=null
-    let speed=0,nextWander=3.2,gesture=null,reaction='',reactUntil=0,lastStroke=-Infinity
+    let destination=false,called=false,pendingPoint=null
+    let speed=0,nextWander=3.2,gesture=null,reaction='',reactUntil=0
     const resolution=createGardenResolution()
     let lastSize='', sizeDirty=false, idlePose='parado', turn=actor.rotation.y, markerUntil=0
     let fetchView=null,fetchGame=null
@@ -147,7 +149,8 @@ export async function mountPetStage(canvas, read, fail, signal) {
     const touchRay=new THREE.Ray(), inversePose=new THREE.Matrix4()
     const nearPet=bounds.clone().expandByScalar(0.14)
     const pointerTarget=new THREE.Vector3(), attentionLocal=new THREE.Vector3()
-    let pointerUntil=0, pointing=false
+    let pointerUntil=0, pointing=false, reactionKey=0
+    const wallTime=()=>performance.now()/1000
     cleanups.push(()=>fetchView?.dispose())
 
     function lookAt(target,weight=1) {
@@ -195,7 +198,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
       destination=true
       if(call) {
         marker.position.set(dest.x,0.013,dest.z)
-        markerUntil=elapsed+Math.max(1.6,actor.position.distanceTo(dest)/1.45+0.72)
+        markerUntil=wallTime()+Math.max(1.6,actor.position.distanceTo(dest)/1.45+0.72)
         if(movement.matches) {
           actor.position.copy(dest)
           destination=false
@@ -278,11 +281,12 @@ export async function mountPetStage(canvas, read, fail, signal) {
       heel.localToWorld(sole.set(0,-heel.userData.bind.y,0))
       return 2.65*THREE.MathUtils.smoothstep(sole.y,0.012,0.09)
     }
-    function advance(dt,reduced) {
+    function advance(dt,reduced,now=wallTime()) {
       const {pet,playGame}=read()
       stepOrigin.copy(actor.position)
       initialYaw=actor.rotation.y
       const fetching=!!(playGame && !pet.action && !pet.prop)
+      if(!fetching || !playGame.paused) poseTime+=dt
       const continuous=wasFetching===fetching && fetchGame===playGame
       wasFetching=fetching
       if(fetchGame!==playGame) {
@@ -320,7 +324,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
         const rabbit=pet.species==='coelho'
         // The rabbit's pushing hop finishes its displacement after posing the soles.
         const rigStep=(footwork && action!=='cheirar' || touchingDown) && !(rabbit && playGame.phase==='return')
-        updatePose(pet,action,playGame.time,playGame.paused?0:dt,reduced,
+        updatePose(pet,action,poseTime,playGame.paused?0:dt,reduced,
           rigStep && continuous && !playGame.paused)
         fetchView.paint(playGame,reduced,rabbit,playGame.paused?0:dt)
         marker.visible=false
@@ -334,7 +338,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
       const hops=pet.species==='coelho' || pet.species==='passaro'
       let travelGain=1
       if(!pet.prop && (!pet.action || pet.action==='chamar')) {
-        if(reaction && elapsed<reactUntil) {
+        if(reaction && now<reactUntil) {
           action=reaction
         } else if((called || !quiet) && !reduced) {
           if(!destination && elapsed>nextWander) {
@@ -380,12 +384,14 @@ export async function mountPetStage(canvas, read, fail, signal) {
       const rotation=diff*(reduced?1:1-Math.exp(-dt*7))
       actor.rotation.y+=!reduced && (destination || pivot)
         ? Math.sign(diff)*Math.min(Math.abs(diff),Math.abs(clamp(rotation,-3.8*dt,3.8*dt))*travelGain) : rotation
-      if(elapsed<reactUntil && elapsed<pointerUntil) lookAt(pointerTarget)
+      if(now<reactUntil && now<pointerUntil) lookAt(pointerTarget)
       else if(called && destination) lookAt(dest)
-      else if(elapsed<markerUntil && (!pet.action || pet.action==='chamar')) lookAt(camera.position,0.75)
-      else if(elapsed<pointerUntil && !pet.action && !pet.prop) lookAt(pointerTarget,0.6)
+      else if(now<markerUntil && (!pet.action || pet.action==='chamar')) lookAt(camera.position,0.75)
+      else if(now<pointerUntil && !pet.action && !pet.prop) lookAt(pointerTarget,0.6)
       else lookAt(null)
-      updatePose(pet,action,elapsed,dt,reduced,
+      const localReaction=action===reaction && !pet.prop && !pet.action && now<reactUntil
+      const posing=localReaction?{...pet,action,actionKey:reactionKey}:pet
+      updatePose(posing,action,poseTime,dt,reduced,
         continuous && (action==='andar' || action==='correr' || action==='saltitar'))
       if(itemCode==='escovar' && item) {
         const spine=model.root.getObjectByName('tronco')
@@ -396,37 +402,37 @@ export async function mountPetStage(canvas, read, fail, signal) {
           item.root.position.set(back.x,back.y-0.34,back.z)
         }
       }
-      marker.visible=elapsed<markerUntil
+      marker.visible=now<markerUntil
       if(marker.visible) {
         const pulse=reduced?0:(1+Math.sin(elapsed*6))*0.5
         marker.scale.setScalar(1.05+pulse*0.42)
-        marker.material.opacity=0.85*Math.min(1,(markerUntil-elapsed)*4)
+        marker.material.opacity=reduced?0.85:0.85*Math.min(1,(markerUntil-now)*4)
       }
     }
-    function tick(timestamp) {
-      frame=0
-      if(disposed || !visible || document.hidden) {previous=0;return}
-      if(touchScreen.matches && previous && timestamp-previous<30) {refresh();return}
+    function tick(timestamp,deltaMs,frameMs) {
+      if(!readyToDraw) return
       try {
-        const {closeCamera,playGame}=read()
+        const {closeCamera,playGame,pet}=read()
         const close=!!closeCamera && !playGame
-        const frameMs=previous && !movement.matches ? timestamp-previous : 0
-        const detailChanged=resolution.update(close,frameMs,renderer.getPixelRatio())
+        const reduced=movement.matches
+        const detailChanged=resolution.update(close,reduced?0:frameMs,renderer.getPixelRatio())
         if(sizeDirty || detailChanged) {sizeDirty=false;resize()}
-        const dt=previous?Math.min(0.12,Math.max(0,(timestamp-previous)/1000)):1/60
-        previous=timestamp
+        const dt=deltaMs/1000
         elapsed+=dt
-        advance(dt,movement.matches)
-        const cameraMoving=lens.track(close,movement.matches,dt,read().pet.species,!!playGame)
+        const now=wallTime()
+        advance(dt,reduced,now)
+        const cameraMoving=lens.track(close,reduced,dt,pet.species,!!playGame)
         renderer.render(scene,camera)
-        const game=read().playGame
-        if(cameraMoving || (!movement.matches && !game?.paused) || (game && !game.paused && game.phase!=='ready')
-          || marker.visible || elapsed<reactUntil) refresh()
+        const fetching=playGame && !pet.action && !pet.prop
+        if(cameraMoving || (!reduced && !(fetching && playGame.paused)) ||
+            (fetching && !playGame.paused && playGame.phase!=='ready')) return 0
+        // Em movimento reduzido a pose e o marcador são estáticos. Acordar
+        // apenas quando um deles expira evita desenhar a mesma cena em laço.
+        const remaining=Math.min(...[reactUntil,markerUntil,pointerUntil].filter(t=>t>now))
+        if(Number.isFinite(remaining)) return Math.max(1,(remaining-wallTime())*1000+1)
       } catch {fail()}
     }
-    function refresh() {
-      if(readyToDraw && !frame && !disposed && visible && !document.hidden) frame=requestAnimationFrame(tick)
-    }
+    function refresh() { if(readyToDraw) loop?.refresh() }
     function pointRay(e) {
       const box=canvas.getBoundingClientRect()
       point.set((e.clientX-box.left)/box.width*2-1,1-(e.clientY-box.top)/box.height*2)
@@ -446,18 +452,19 @@ export async function mountPetStage(canvas, read, fail, signal) {
       speed=0
       nextWander=elapsed+duration+1.8
       turn=-0.22
+      if(action!=='carinho' || reaction!==action || wallTime()>=reactUntil) reactionKey++
       reaction=read().pet.sick?'triste':action
-      reactUntil=elapsed+duration
+      reactUntil=wallTime()+duration
       if(voice) window.casalSound?.('pet',read().pet.species+':'+(read().pet.sick?'doente':'feliz'))
       refresh()
     }
     function down(e) {
-      if(read().arrastando || read().playGame || !e.isPrimary || e.button!==0) return
+      if(gesture || read().arrastando || read().playGame || !e.isPrimary || e.button!==0) return
       pointRay(e)
       const touch=ray.intersectObject(model.root,true)[0]
       if(touch) {
-        gesture={id:e.pointerId,x:e.clientX,y:e.clientY,distance:0}
-        canvas.setPointerCapture?.(e.pointerId)
+        gesture={kind:'animal',id:e.pointerId,x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,distance:0,moved:false}
+        try {canvas.setPointerCapture?.(e.pointerId)} catch { /* contato já terminou */ }
         pointerTarget.copy(touch.point)
         const h=actor.worldToLocal(touch.point).y/localHeight
         const act=h>0.58?'cocar':h<0.31?'rolar':'feliz'
@@ -465,9 +472,9 @@ export async function mountPetStage(canvas, read, fail, signal) {
         pointerUntil=reactUntil
         read().onPoke?.(act)
       } else {
-        gesture={kind:'background',id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,
+        gesture={kind:'background',id:e.pointerId,x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,moved:false,
           target:ray.ray.intersectPlane(floor,hit) && hit.z>=-4.5 ? constrain(hit.clone(),true) : null}
-        canvas.setPointerCapture?.(e.pointerId)
+        try {canvas.setPointerCapture?.(e.pointerId)} catch { /* contato já terminou */ }
       }
     }
     function move(e) {
@@ -479,7 +486,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
         touchRay.copy(ray.ray).applyMatrix4(inversePose)
         if(touchRay.intersectBox(nearPet,attentionLocal)) {
           pointerTarget.copy(attentionLocal).applyMatrix4(actor.matrixWorld)
-          pointerUntil=elapsed+0.8
+          pointerUntil=wallTime()+0.8
           refresh()
         }
         return
@@ -497,6 +504,7 @@ export async function mountPetStage(canvas, read, fail, signal) {
         gesture.y=e.clientY
         return
       }
+      if(Math.hypot(e.clientX-gesture.startX,e.clientY-gesture.startY)>8) gesture.moved=true
       gesture.x=e.clientX
       gesture.y=e.clientY
       pointRay(e)
@@ -507,23 +515,32 @@ export async function mountPetStage(canvas, read, fail, signal) {
       gesture.distance+=gap
       if(gesture.distance<28) return
       gesture.distance=0
-      const award=performance.now()-lastStroke>4000
+      const award=!gesture.stroked
       react('carinho',1.05,award)
       pointerUntil=reactUntil
-      if(award) {lastStroke=performance.now();read().onPoke?.('carinho')}
+      if(award) {gesture.stroked=true;read().onPoke?.('carinho')}
     }
     function up(e) {
       if(gesture?.id!==e.pointerId)return
-      const {kind,moved,target}=gesture
+      const {kind,moved,target,startX,startY}=gesture
       gesture=null
-      if(kind!=='background' || moved || e.type!=='pointerup' || !target || pendingPoint ||
+      if(kind==='animal' && !moved && e.type==='pointerup' && !read().arrastando && !read().playGame &&
+          Math.hypot(e.clientX-startX,e.clientY-startY)<=8 && read().onInspect) {
+        consumeMapTap(e)
+        read().onInspect()
+      }
+      if(kind!=='background' || moved || Math.hypot(e.clientX-startX,e.clientY-startY)>5 || e.type!=='pointerup' || !target || pendingPoint ||
         read().arrastando || read().playGame)return
       pendingPoint=target
       Promise.resolve(read().onCall?.()).then(ok=>{
         if(!ok && pendingPoint===target)pendingPoint=null
       },()=>{if(pendingPoint===target)pendingPoint=null})
     }
-    function wake() {previous=0; refresh()}
+    function cancelGesture() {
+      const id=gesture?.id
+      gesture=null
+      if(id!=null && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id)
+    }
     function listen(on,event,handler) {
       on.addEventListener(event,handler)
       cleanups.push(()=>on.removeEventListener(event,handler))
@@ -533,16 +550,11 @@ export async function mountPetStage(canvas, read, fail, signal) {
     listen(canvas,'pointerup',up)
     listen(canvas,'pointercancel',up)
     listen(canvas,'lostpointercapture',up)
-    listen(document,'visibilitychange',wake)
-    listen(movement,'change',wake)
+    listen(movement,'change',refresh)
     const observer=new ResizeObserver(()=>{sizeDirty=true;refresh()})
     observer.observe(canvas)
     cleanups.push(()=>observer.disconnect())
-    if('IntersectionObserver' in window) {
-      const visibility=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;wake()})
-      visibility.observe(canvas)
-      cleanups.push(()=>visibility.disconnect())
-    }
+    loop=createPetFrameLoop(canvas,tick,touchScreen.matches?30:60,cancelGesture)
     resize()
     advance(0,movement.matches)
     const species=read().pet.species
@@ -550,11 +562,9 @@ export async function mountPetStage(canvas, read, fail, signal) {
       await renderer.compileAsync(scene,camera)
     }
     if(disposed) return
-    readyToDraw=true
-    renderer.render(scene,camera)
     warmedSpecies.add(species)
-    refresh()
-    return {refresh,dispose}
+    // O React entrega o relógio ao 3D após desmontar o fallback da brincadeira.
+    return {refresh() { readyToDraw=true; loop.refresh() },dispose}
   } catch(error) {
     dispose()
     throw error

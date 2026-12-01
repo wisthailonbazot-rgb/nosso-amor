@@ -33,7 +33,8 @@ function misturarPose(origem, alvo, peso) {
 
 /** Um motor por animal visível. O canvas fornece seu próprio relógio em ms. */
 export function criarAnimacaoPet() {
-  let especie, id, clipe, chave, inicio, anterior, pose, origem, transicao
+  let especie, id, clipe, chave, tempoClipe, anterior, pose, origem, transicao
+  let eraReduzido = false
   const mistura = { peso: 1 }
 
   return {
@@ -45,24 +46,32 @@ export function criarAnimacaoPet() {
         id = pet.id
         clipe = nome
         chave = chaveAcao
-        inicio = t
+        tempoClipe = 0
         if (novo && pet.actionKey == null) {
           // Dois moradores que entram juntos não respiram nem piscam em uníssono.
           const faseInicial = nome === 'parado' && Number.isSafeInteger(id) ? (id * 281) % CLIPES.parado.dur : 0
-          inicio -= pet.fase ?? faseInicial
+          tempoClipe = pet.fase ?? faseInicial
         }
         origem = novo || reduzido ? null : pose
         if (origem) {
           mistura.peso = 0
           transicao = new Tween(mistura).to({ peso: 1 }, 220).easing(Easing.Sinusoidal.InOut).start(t)
         }
+      } else if (eraReduzido && !reduzido) {
+        tempoClipe = 0.15 * CLIPES[nome].dur / (plano.velPasso || 1)
+      } else if (!reduzido) {
+        // Integrar a velocidade deste intervalo evita refazer a fase acumulada
+        // quando a passada acelera no meio do clipe.
+        tempoClipe += (t - anterior) * Math.max(0.15 / (plano.velPasso || 1), pet.velocidade || 1)
       }
+      eraReduzido = reduzido
       anterior = t
       if (reduzido) {
         origem = null
         pose = poseNaFase(nome, plano, 0.15)
       } else {
-        pose = poseEm(nome, plano, t - inicio, pet.velocidade || 1)
+        const terminou = CLIPES[nome].loop === false && tempoClipe * (plano.velPasso || 1) >= CLIPES[nome].dur
+        pose = terminou ? poseNaFase(nome, plano, 1) : poseEm(nome, plano, tempoClipe)
         if (origem) {
           transicao.update(t)
           if (mistura.peso < 1) pose = misturarPose(origem, pose, mistura.peso)

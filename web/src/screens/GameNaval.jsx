@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import Icon from '../components/Icon'
 import { subscribe, useStore } from '../store'
-import { pararMusica, prepararEfeitos, tocarMusica } from '../jogoAudio'
+import { useSomJogo } from '../useSomJogo'
+import { eventoNaval } from '../somNaval.js'
 import { arteDaNaval } from '../render/naval'
 
 /**
@@ -171,7 +172,9 @@ export default function GameNaval({ telaCheia = false }) {
   // A revisão da última vista aplicada. Fica FORA do estado do React de
   // propósito: ela é consultada dentro de respostas que chegam a qualquer
   // momento, e um valor capturado por closure estaria velho na hora de decidir.
-  const revisao = useRef(-1)
+  const ultimaVista = useRef(null)
+  const leitura = useRef(0)
+  const som = useSomJogo('naval')
 
   /**
    * Aplica uma vista, mas nunca uma mais VELHA do que a que já está na tela.
@@ -183,20 +186,22 @@ export default function GameNaval({ telaCheia = false }) {
    * resolve isso sem inventar regra: quem tem revisão maior manda.
    */
   const aplicar = useCallback((nova) => {
-    if (!nova) {
-      revisao.current = -1
-      setPartida(null)
-      return
-    }
-    const r = typeof nova.revision === 'number' ? nova.revision : revisao.current + 1
-    if (r < revisao.current) return
-    revisao.current = r
+    const anterior = ultimaVista.current
+    if (anterior && nova && (nova.id < anterior.id ||
+        (nova.id === anterior.id && nova.revision < anterior.revision))) return
+    ultimaVista.current = nova
     setPartida(nova)
-  }, [])
+    const evento = eventoNaval(anterior, nova)
+    if (evento) som(evento)
+  }, [som])
 
   const buscar = useCallback(async () => {
+    const pedido = ++leitura.current
+    const base = ultimaVista.current
     try {
       const r = await api.get('/api/games/naval')
+      if (pedido !== leitura.current) return
+      if (ultimaVista.current !== base && (!r.partida || r.partida.id !== ultimaVista.current?.id)) return
       aplicar(r.partida)
     } catch (e) {
       setErro(e.message)
@@ -213,7 +218,7 @@ export default function GameNaval({ telaCheia = false }) {
     // Voltar pro app depois de um tempo fora: o WebSocket estava caído e a
     // jogada do outro não chegou por evento nenhum. Mesma lição do chat.
     const offVolta = subscribe('resumed', () => buscar())
-    return () => { off(); offVolta() }
+    return () => { leitura.current++; off(); offVolta() }
   }, [buscar])
 
   // ------------------------------------------------ a rede de segurança
@@ -244,43 +249,6 @@ export default function GameNaval({ telaCheia = false }) {
     return () => clearInterval(timer)
   }, [esperandoOOutro, buscar])
 
-  // Os arquivos começam a baixar quando a tela abre, e não no primeiro tiro.
-  //
-  // `tocarEfeito` nunca espera a rede — se o arquivo não chegou, ele devolve
-  // `false` e o bipe sintetizado assume. Isso salva o jogo de ficar mudo, mas o
-  // PRIMEIRO tiro de toda partida sairia com o som de reserva, sempre. Pedindo
-  // aqui, os arquivos já estão prontos quando a frota termina de ser posicionada.
-  useEffect(() => { prepararEfeitos('naval-') }, [])
-
-  /**
-   * A música toca enquanto a partida corre, e para no fim.
-   *
-   * Parar no fim é de propósito: o jingle de vitória (ou de derrota) é o som que
-   * importa naquele instante, e ele se perde por baixo do tema. Ao sair da tela
-   * ela também para — sem isso a música seguiria tocando no chat, e o React
-   * desmonta esta tela DEPOIS de montar a próxima em algumas transições.
-   */
-  const tocando = !!partida && partida.status !== 'finished'
-  useEffect(() => {
-    if (tocando) tocarMusica('naval')
-    else pararMusica()
-  }, [tocando])
-  useEffect(() => pararMusica, [])
-
-  // O som do fim toca uma vez por partida, aqui, e não em `atirar`.
-  //
-  // Precisa ser aqui porque quem PERDE nunca passa por `atirar`: pra ele o fim
-  // chega pelo evento de tempo real. Uma partida acabada é um fato da vista, e é
-  // dela que o som sai — assim os dois lados ouvem o resultado, cada um o seu.
-  // A gaveta guarda o id já anunciado pra que o próximo `buscar()` (o poller, o
-  // "voltei pro app") não repita a fanfarra a cada 5 segundos.
-  const anunciada = useRef(null)
-  useEffect(() => {
-    if (partida?.status !== 'finished' || anunciada.current === partida.id) return
-    anunciada.current = partida.id
-    window.casalSound?.(partida.sou_o_vencedor ? 'naval-vitoria' : 'naval-derrota')
-  }, [partida?.status, partida?.id, partida?.sou_o_vencedor])
-
   const lado = partida?.lado_do_tamanho || 8
   const modelo = partida?.frota_modelo || [4, 3, 3, 2]
 
@@ -298,7 +266,7 @@ export default function GameNaval({ telaCheia = false }) {
     const navios = sortearFrota(lado, modelo)
     if (!navios) { setErro('Não consegui posicionar; tente de novo'); return }
     setRascunho(navios)
-    window.casalSound?.('nav')
+    som('sortear')
   }
 
   async function confirmarFrota() {
@@ -308,7 +276,6 @@ export default function GameNaval({ telaCheia = false }) {
       const r = await api.post(`/api/games/naval/${partida.id}/frota`, { navios: rascunho })
       aplicar(r.partida)
       setRascunho(null)
-      window.casalSound?.('success')
     } catch (e) { setErro(e.message) }
   }
 
@@ -322,10 +289,6 @@ export default function GameNaval({ telaCheia = false }) {
     try {
       const r = await api.post(`/api/games/naval/${partida.id}/tiro`, { linha, coluna })
       aplicar(r.partida)
-      // O som conta o que aconteceu antes de qualquer texto: explosão quando o
-      // tiro pega no casco, água quando cai no mar. É a resposta mais rápida que
-      // o jogo dá, e no celular ela chega antes do olho achar a casa.
-      window.casalSound?.(r.venceu ? 'naval-vitoria' : r.afundou ? 'naval-afunda' : r.acertou ? 'naval-acerto' : 'naval-agua')
       setAviso(
         r.venceu
           ? { tipo: 'ok', texto: r.coins ? `Você ganhou! +${r.coins} Corações` : 'Você ganhou!' }

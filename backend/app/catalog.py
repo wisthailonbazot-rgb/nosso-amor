@@ -252,10 +252,10 @@ SHOP_ITEMS = [
     _pet("sushi", "Sushi", "comida", 70, {"hunger": 55, "happiness": 25}, "Chique demais", True),
     _pet("banho_kit", "Kit de banho", "comida", 24, {"hygiene": 50}, "Shampoo e toalha", True),
     # --- pet: brinquedo (nao some, tem descanso entre usos)
-    _pet("bolinha", "Bolinha", "brinquedo", 40, {"happiness": 15, "energy": -8, "cooldown_min": 30}),
-    _pet("ossinho", "Ossinho", "brinquedo", 50, {"happiness": 18, "energy": -6, "cooldown_min": 40}),
-    _pet("varinha", "Varinha", "brinquedo", 80, {"happiness": 25, "energy": -12, "cooldown_min": 60}),
-    _pet("almofada", "Almofada", "brinquedo", 70, {"energy": 30, "cooldown_min": 120}, "Pra cochilar"),
+    _pet("bolinha", "Bolinha", "brinquedo", 40, {"happiness": 15, "energy": -8}),
+    _pet("ossinho", "Ossinho", "brinquedo", 50, {"happiness": 18, "energy": -6}),
+    _pet("varinha", "Varinha", "brinquedo", 80, {"happiness": 25, "energy": -12}),
+    _pet("almofada", "Almofada", "brinquedo", 70, {"energy": 30}, "Pra cochilar"),
     # --- pet: acessorio (so visual)
     _pet("coleira", "Coleira", "acessorio", 120, {"slot": "neck", "style": "coleira"}),
     _pet("gravata", "Gravatinha", "acessorio", 140, {"slot": "neck", "style": "gravata"}),

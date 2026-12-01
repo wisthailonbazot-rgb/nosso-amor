@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { api } from '../api'
 import { DIRECOES_DE_PAREDE, NA_PAREDE } from '../render/furniture'
+import HouseMapActions from '../components/HouseMapActions'
+import { furnitureAction } from '../world/lotInteractions'
+import {applyResidentEvent,createLotRoutines,reuseLotData} from '../world/lotSnapshot'
 import HouseLotCanvas from '../render/HouseLotCanvas'
 import { roomDoorCells } from '../render/housePlan'
 import ItemPreview from '../components/ItemPreview'
@@ -31,6 +34,16 @@ function fits(item, col, row, room, others, reserved=new Set()) {
 }
 
 export default function House() {
+  const navigate = useNavigate()
+  const [residentId,setResidentId] = useState(null)
+  const [careNotice,setCareNotice] = useState('')
+  const [careBusy,setCareBusy] = useState(false)
+  const pendingCare = useRef(false)
+  const mounted = useRef(false)
+  useEffect(()=>{
+    mounted.current = true
+    return ()=>{mounted.current = false}
+  },[])
   const setBalance = useStore((s) => s.setBalance)
   const [data, setData] = useState(null)
   const [roomCode, setRoomCode] = useState('sala')
@@ -43,6 +56,8 @@ export default function House() {
   const reactionTimeout = useRef(null)
   const dragging = useRef(null)
   const requestNumber = useRef(0)
+  const pendingPetEvents = useRef(null)
+  const routineState = useMemo(createLotRoutines,[])
   const fixtureEvents = useRef(new Map())
   const savingRef = useRef(false)
   const [history, setHistory] = useState([])
@@ -59,29 +74,43 @@ export default function House() {
   const enteredByKeyboard = useRef(false)
   const [wallTool, setWallTool] = useState({axis:'v',kind:'wall',height:'full'})
 
+  const routineDetails=useRef(null)
   const [focusItem,setFocusItem]=useState(null)
+  useLayoutEffect(()=>{
+    if(!focusItem || !routineDetails.current)return
+    routineDetails.current.open=true
+    routineDetails.current.querySelector('summary')?.focus()
+  },[focusItem])
   const cleaningIds = useRef(new Set())
   const [cleaning, setCleaning] = useState([])
   const onActivity = useCallback(run => {
-    if (!run?.id) return
-    setData(old => {
-      if (!old) return old
-      const runs = old.routines || []
-      if (run.status !== 'active') return {...old, routines:runs.filter(row => row.id !== run.id)}
-      return {...old, routines:[...runs.filter(row => row.pet_id !== run.pet_id),run]}
-    })
-  }, [])
+    const routines=routineState.event(run)
+    if (routines) setData(old => old && {...old,routines})
+  }, [routineState])
 
   const load = useCallback(async () => {
     const request = ++requestNumber.current
-    const next = await api.get('/api/house')
+    const requestedAt=routineState.version
+    const events=new Map()
+    pendingPetEvents.current=events
+    let next
+    try {
+      next=await api.get('/api/house')
+    } finally {
+      if(pendingPetEvents.current===events)pendingPetEvents.current=null
+    }
     if (request !== requestNumber.current) return
-    setData(old=>({...next,rooms:next.rooms.map(room=>reconcileRoomFixtures(
-      room,old?.rooms.find(r=>r.code===room.code),fixtureEvents.current,
-    ))}))
+    for(const pet of events.values())next=applyResidentEvent(next,pet)
+    const routines=routineState.snapshot(next.routines || [],requestedAt)
+    setData(old=>{
+      const rooms=next.rooms.map(room=>reconcileRoomFixtures(
+        room,old?.rooms.find(r=>r.code===room.code),fixtureEvents.current,
+      ))
+      return {...next,routines,rooms:reuseLotData(old?.rooms,rooms),doors:reuseLotData(old?.doors,next.doors)}
+    })
     setBalance(next.balance)
     return next
-  }, [setBalance])
+  }, [setBalance,routineState])
 
   useEffect(() => {
     const refresh = () => load().catch(e => setStatus({kind:'error', text:e.message}))
@@ -93,10 +122,8 @@ export default function House() {
     const unsubscribePet = subscribe('pet', next => {
       if (!next?.id) return
       if (!next.interaction) { refresh(); return }
-      setData(old => old && ({
-        ...old, pet:old.pets?.some(p => p.active && p.id === next.id) ? {...old.pet,...next} : old.pet,
-        pets:old.pets?.map(p => p.id === next.id ? {...p,...next} : p),
-      }))
+      pendingPetEvents.current?.set(next.id,next)
+      setData(old => applyResidentEvent(old,next))
       clearTimeout(reactionTimeout.current)
       setReaction({id:next.id, action:next.interaction.action, key:next.interaction.id})
       reactionTimeout.current=setTimeout(() => setReaction(null),2600)
@@ -157,7 +184,16 @@ export default function House() {
   const reserved = useMemo(() =>
     roomDoorCells(data?.rooms || [], data?.doors || [], roomCode),
     [data?.rooms, data?.doors, roomCode])
-  const aqui = data?.pet?.chosen && data.pet.room_code === roomCode
+  const residents = useMemo(()=>{
+    if(data?.pets?.length)return data.pets
+    return data?.pet?.chosen ? [{...data.pet,id:data.pet.id || 0,active:true}] : []
+  },[data?.pets,data?.pet])
+  const scenePets=useMemo(()=>residents.map(p=>({
+    ...p,...(p.active ? data.pet : {}),id:p.id,
+    reaction:reaction?.id===p.id ? reaction.action : null,
+    actionKey:reaction?.id===p.id ? reaction.key : undefined,
+  })),[residents,data?.pet,reaction])
+  const resident = residents.find(p=>p.id===residentId)
   const entrances = useMemo(() => {
     const open = new Set(data?.rooms.filter(r => r.unlocked).map(r => r.code))
     const doors = (data?.doors || []).filter(d => open.has(d.a) && open.has(d.b))
@@ -194,6 +230,8 @@ export default function House() {
   }
 
   function beginEdit(event) {
+    setResidentId(null)
+    setFocusItem(null)
     enteredByKeyboard.current = event.detail === 0
     const { code, revision, items, floor, wall } = savedRoom
     setEdit({ code, revision, items, floor, wall, tiles: savedRoom.tiles || [], partitions:savedRoom.partitions || [] })
@@ -373,24 +411,50 @@ export default function House() {
     if(!fits(turned,turned.col,turned.row,room,others,reserved)) { setStatus({kind:'error',text:'Não dá para girar aqui: o móvel bateria em algo ou na parede.'}); return }
     setDraft(draft.map((i)=>i.id===selected.id?turned:i)); setStatus(null)
   }
-  function updateResident(pet) {
-    setData(old => {
-      if(!old)return old
-      const selected=old.pets?.find(resident=>resident.active)
-      return {...old,pet:!selected || selected.id===pet.id ? {...old.pet,...pet} : old.pet,
-        pets:old.pets?.map(resident=>resident.id===pet.id ? {...resident,...pet} : resident)}
-    })
+  function openResident(pet) {
+    if(editing || pendingCare.current)return
+    setResidentId(pet.id)
+    setCareNotice('')
   }
 
-  async function bringPet() {
-    const id=data.pets?.find(p=>p.active)?.id
-    try{
-      const result=await api.post('/api/pet/move'+(id?'?pet_id='+id:''),{room_code:room.code})
-      updateResident(result.pet)
-      setStatus({kind:'ok',text:`${result.pet.name} está indo para ${room.name.toLowerCase()}.`})
-    }catch(e){
-      setStatus({kind:'error',text:e.message})
-      if(e.status===409)load().catch(()=>{})
+  async function care(action,item) {
+    if(!resident || editing || pendingCare.current)return
+    pendingCare.current=true
+    setCareBusy(true)
+    setCareNotice('')
+    try {
+      let id=resident.id
+      if(!id) {
+        const {pet}=await api.get('/api/pet')
+        if(!pet?.chosen || pet.name!==resident.name || pet.species!==resident.species)
+          throw new Error('Os moradores mudaram. Escolha o bichinho novamente.')
+        id=pet.id
+      }
+      if(!resident.active || action==='garden') {
+        const {pet}=await api.post('/api/pet/'+id+'/select')
+        if(!mounted.current)return
+        setData(old=>({...old,pet,pets:old.pets?.map(p=>p.id===id ? {...p,...pet,active:true} : {...p,active:false})}))
+      }
+      if(action==='garden'){navigate('/pet');return}
+      const body=item ? {code:item.code} : action==='move' ? {room_code:room.code} : undefined
+      const {pet}=await api.post('/api/pet/'+action+'?pet_id='+id,body)
+      if(!mounted.current)return
+      setData(old=>({...old,pet:!old.pets?.length || old.pets.some(p=>p.id===id && p.active) ? {...old.pet,...pet} : old.pet,
+        pets:old.pets?.map(p=>p.id===id ? {...p,...pet} : p)}))
+      const message={feed:'comeu '+(item?.name || '').toLowerCase()+'.',bathe:'tomou banho.',cuddle:'recebeu carinho.',brush:'recebeu uma escovação.',call:'ouviu seu chamado.',move:'está em '+room.name+'.'}
+      setCareNotice(pet.name+' '+message[action])
+      clearTimeout(reactionTimeout.current)
+      setReaction({id:resident.id,action:pet.interaction?.action || 'feliz',key:pet.interaction?.id})
+      reactionTimeout.current=setTimeout(()=>setReaction(null),2500)
+      window.casalSound?.('pet',pet.species)
+    } catch(error) {
+      if(mounted.current)setCareNotice(error.message)
+    } finally {
+      if(mounted.current) {
+        load().catch(()=>{})
+        setCareBusy(false)
+      }
+      pendingCare.current=false
     }
   }
 
@@ -415,25 +479,6 @@ export default function House() {
       setCleaning([...cleaningIds.current])
     }
   }
-  function reactToPet(pet) {
-    clearTimeout(reactionTimeout.current)
-    setReaction({id:pet.id, action:pet.sick ? 'triste' : 'feliz'})
-    window.casalSound?.('pet', pet.species)
-    reactionTimeout.current = setTimeout(() => setReaction(null), 1800)
-  }
-
-  async function interactPet() {
-    const active = data.pets?.find(p => p.active) || { ...data.pet, id:0 }
-    reactToPet(active)
-    try {
-      const result=await api.post('/api/pet/cuddle'+(active.id?'?pet_id='+active.id:''))
-      updateResident(result.pet)
-      setStatus({kind:'ok', text:`${result.pet.name} adorou o carinho.`})
-    } catch(e) {
-      setStatus({kind:e.status === 400 ? 'warn' : 'error', text:e.message})
-    }
-  }
-
   function selectRoom(code) {
     if (code === roomCode) return
     if (editing && code !== roomCode) {
@@ -450,7 +495,12 @@ export default function House() {
     if(targetRoom.code!==roomCode)selectRoom(targetRoom.code)
     const control=Object.keys(targetRoom.ambience || {}).find(key=>targetRoom.ambience[key].codes.includes(item.code))
     if(control){fixtures.toggle(targetRoom,control,event);return}
-    setFocusItem({roomCode:targetRoom.code,code:item.code,col:item.col,row:item.row})
+    const action=furnitureAction(item,residents.length>0)
+    if(action==='routine') {
+      setFocusItem({roomCode:targetRoom.code,code:item.code,col:item.col,row:item.row})
+      return action
+    }
+    if(action)navigate(action)
   }
 
   function pick(tile,_event,moving) {
@@ -495,6 +545,9 @@ export default function House() {
     {room.mess.map(m => <button type="button" key={m.id} className="btn btn-sm btn-sage" disabled={cleaning.includes(m.id)}
       onClick={() => cleanMess(m)}>{cleaning.includes(m.id) ? 'Limpando…' : 'Limpar sujeira'} · coluna {m.col+1}, linha {m.row+1}</button>)}
   </div>
+  const roomTabs=<div className="room-tabs" role="group" aria-label="Cômodos">{data.rooms.map((r)=><button key={r.code} aria-pressed={roomCode===r.code} aria-label={r.unlocked?r.name:r.name+' · trancado'} className={roomCode===r.code?'active':''} onClick={()=>selectRoom(r.code)}>{!r.unlocked&&<Icon name="lock" size={13}/>} {r.name}</button>)}</div>
+  const activeRuns=data.routines || []
+  const routineNames={company:'Companhia',rest:'Descanso',train:'Treino',forage:'Exploração do jardim'}
   const extendable = ['rail_fence','slat_divider','lavender_planter'].includes(selected?.shape)
   function extension(sign) {
     // Comprimento físico da peça já girada; encaixa as extremidades na grade.
@@ -517,11 +570,10 @@ export default function House() {
       {status && !editing && <p role="status" className={`notice ${status.kind}`}>{status.text}</p>}
       <div className={'construction-layout' + (editing ? ' in-edit' : '')}>
       <div className="construction-stage">
-      <div className="construction-room-head">
+      {editing && <div className="construction-room-head">
         <div><h2>{room.name}</h2><span>{room.outdoor ? 'Área externa' : 'Interior'} · {room.w} × {room.h} células</span></div>
-        {!editing && room.unlocked && <button ref={reformButton} type="button" className="construction-entry" onClick={beginEdit}><Icon name="palette" size={18}/> Reformar</button>}
-        {editing && <span className="construction-preview">{viewingSaved ? 'Versão salva' : 'Prévia'}</span>}
-      </div>
+        <span className="construction-preview">{viewingSaved ? 'Versão salva' : 'Prévia'}</span>
+      </div>}
       {editing && edit.designName && <div className="room-design-compare">
         <strong>Rascunho · {edit.designName}</strong>
         <button type="button" className="btn btn-sm" ref={compareButton} aria-pressed={viewingSaved} disabled={saving}
@@ -546,11 +598,14 @@ export default function House() {
           routines={data.routines || []}
           hover={hover}
           selectedId={selectedId}
-          pets={(data.pets?.length ? data.pets : [{...data.pet, id:0, active:true}]).map(p => ({
-            ...p, ...(p.active ? data.pet : {}), id:p.id, reaction:reaction?.id === p.id ? reaction.action : null,
-            actionKey:reaction?.id === p.id ? reaction.key : undefined,
-          }))}
-          onTapPet={reactToPet}
+          pets={scenePets}
+          onVisit={navigate}
+          onTapPet={openResident}
+          sceneActions={!editing && <HouseMapActions pets={residents} selected={resident} room={room}
+            busy={careBusy} notice={careNotice} onCare={care} onSelect={openResident}
+            onClose={()=>setResidentId(null)} onTapItem={tapItem}/>}
+
+          routineFocus={focusItem}
           onTapItem={tapItem}
           onCleanMess={cleanMess}
           onPickTile={pick}
@@ -561,32 +616,33 @@ export default function House() {
         />
       </div>
 
-      <div className="room-tabs" role="group" aria-label="Cômodos">{data.rooms.map((r)=><button key={r.code} aria-pressed={roomCode===r.code} aria-label={r.unlocked?r.name:r.name+' · trancado'} className={roomCode===r.code?'active':''} onClick={()=>selectRoom(r.code)}>{!r.unlocked&&<Icon name="lock" size={13}/>} {r.name}</button>)}</div>
+      {!editing && activeRuns.length>0 && <div className="house-active-routines" role="status">
+        <strong>Rotinas ativas</strong>
+        <ul>{activeRuns.map(run=><li key={run.id}>
+          {residents.find(p=>p.id===run.pet_id)?.name || 'Bichinho'} · {routineNames[run.action] || run.action}
+          {' · '}{data.rooms.find(r=>r.code===run.room_code)?.name || run.room_code}
+          {run.ends_at && <> · Concluir a partir de <time dateTime={run.ends_at}>{new Date(run.ends_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time></>}
+        </li>)}</ul>
+      </div>}
+      {editing ? roomTabs : <div className="house-room-tools">
+        <details className="house-visit-details"><summary>Cômodos · {room.name}</summary>
+          {roomTabs}
+          {room.unlocked && <>
+            <RoomFixtureControls room={room} working={fixtures.working} onToggle={fixtures.toggle}
+              listening={fixtures.listening} muted={fixtures.muted} onListen={fixtures.listen}/>
+            {messActions}
+            <Link className="btn btn-ghost" to="/loja?tab=house">Escolher peças na loja</Link>
+          </>}
+        </details>
+        {room.unlocked && <button ref={reformButton} disabled={careBusy} type="button" className="construction-entry" onClick={beginEdit}><Icon name="palette" size={18}/> Reformar</button>}
+      </div>}
       </div>
       <div className="construction-bench">
       {!room.unlocked ? <div className="card center"><Icon name="lock" size={36}/><h2>{room.name} está fechado</h2><p className="muted">Abrir custa {room.unlock_price} Corações.</p><button className="btn btn-primary" onClick={()=>unlock(room)}>Abrir cômodo</button></div> : <>
-      {!editing && <RoomFixtureControls room={room} working={fixtures.working} onToggle={fixtures.toggle}
-        listening={fixtures.listening} muted={fixtures.muted} onListen={fixtures.listen}/>}
-      {!editing && messActions}
-      <div hidden={editing}><PetRoutinePanel roomCode={room.code} onActivity={onActivity} focusItem={focusItem}/></div>
-      {!editing && data.pet.chosen && (
-        <div className="pet-at-home">
-          <span>
-            <strong>{data.pet.name}</strong>{' '}
-            {aqui
-              ? (reaction && reaction.id === data.pets?.find(p => p.active)?.id ? 'reagiu ao toque' : `está em ${room.name}`)
-              : `está em ${data.rooms.find((r) => r.code === data.pet.room_code)?.name || 'outro cômodo'}`}
-            .
-          </span>
-          {aqui ? (
-            <button className="btn btn-sm" onClick={interactPet}>Fazer carinho</button>
-          ) : (
-            <button className="btn btn-sm" onClick={bringPet}>Chamar para cá</button>
-          )}
-        </div>
-      )}
-
-      {!editing && <Link tabIndex={0} className="btn btn-ghost btn-block" to="/loja?tab=house">Escolher peças na loja</Link>}
+      <details className="house-visit-details" ref={routineDetails} hidden={editing}>
+        <summary>Rotinas de {room.name}</summary>
+        <PetRoutinePanel roomCode={room.code} onActivity={onActivity} focusItem={focusItem}/>
+      </details>
       {editing && <fieldset disabled={saving} className="construction-editor" aria-label={'Reformar ' + room.name}>
         <div className="construction-header"><h2>Reformar {room.name.toLowerCase()}</h2>
           <button type="button" className="construction-undo" disabled={!history.length || preview !== null} onClick={undo}>↶ Desfazer</button>

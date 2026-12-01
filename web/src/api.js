@@ -78,11 +78,12 @@ export function mediaUrl(path) {
 }
 
 export function wsUrl(token) {
+  const path = import.meta.env.MODE === 'album-pessoal' ? '/api/couple/album/events' : '/ws'
   if (BASE) {
-    return `${BASE.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`
+    return `${BASE.replace(/^http/, 'ws')}${path}?token=${encodeURIComponent(token)}`
   }
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${scheme}://${location.host}/ws?token=${encodeURIComponent(token)}`
+  return `${scheme}://${location.host}${path}?token=${encodeURIComponent(token)}`
 }
 
 async function request(method, path, body, options = {}) {

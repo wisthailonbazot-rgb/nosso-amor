@@ -1,0 +1,52 @@
+.world-drawing { position:relative; overflow:hidden; isolation:isolate; }
+.lot-surface .house-map-pin,.world-drawing .house-map-pin {
+  position:absolute; left:0; top:0; z-index:1; min-height:44px; max-width:9rem;
+  transform:translate(-200%,-200%); display:flex; align-items:center; justify-content:center; padding:0 1px;
+  background:transparent; color:#fff9eb; border:0; box-shadow:none;
+  font-family:inherit; touch-action:none; cursor:pointer;
+}
+.house-map-pin:not([data-positioned]) { visibility:hidden; }
+.house-map-pin[hidden] { display:none !important; }
+.house-map-pin span { display:inline-flex; align-items:center; gap:4px; padding:5px 8px;
+  font:700 12px/1.2 system-ui,sans-serif; border:1px solid #f2e2c6; border-radius:5px;
+  background:#44573f; box-shadow:0 2px 4px #25251959; overflow-wrap:anywhere; }
+.house-map-pin.resident span { background:#fff7e8; color:#483528; border-color:#8d7057; border-radius:12px; }
+.house-map-pin:focus-visible span { outline:3px solid #145bb8; outline-offset:2px; }
+.house-map-actions { color:#28392f; background:#faf5e9; padding:6px 12px; }
+.house-map-actions summary { cursor:pointer; padding:6px 0; }
+.house-map-actions button,.house-map-actions a { min-height:42px; padding:6px 10px; }
+.house-map-buttons { display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+.house-map-care { padding-block:5px; }
+.house-map-care h3,.house-map-care p { margin:3px 0 5px; }
+.house-map-actions :focus-visible { outline:3px solid #145bb8; outline-offset:-2px; }
+.world-house.expanded .house-map-actions { max-height:38dvh; overflow:auto; }
+
+.lot-wrap:has(.house-map-actions) .lot-hint { position:static; transform:none; margin:4px auto; }
+.house-map-pin[data-lot-target="desk"] span { background:#765235; border-radius:3px; border-bottom:3px solid #54371e; }
+.house-map-leader { position:absolute; left:50%; top:50%; transform-origin:left center;
+  height:1.5px; background:#584735; box-shadow:0 1px 0 #fff7e5; pointer-events:none; }
+.house-map-leader::after { content:""; position:absolute; right:-2px; top:-1px; width:4px; height:4px;
+  border-radius:50%; background:#5d4431; box-shadow:0 0 0 1px #fff7e5; }
+.house-map-pin span { position:relative; }
+
+.house-map-stage { position:relative; display:flex; flex-direction:column; min-width:0; }
+.world-house.expanded .house-map-stage { flex:1; min-height:0; }
+.house-map-actions .house-map-care {
+  position:absolute; top:8px; left:8px; z-index:5; box-sizing:border-box;
+  width:min(295px,calc(100% - 16px)); max-height:64%; overflow:auto;
+  background:#fffcf3; color:#293b30; border:1px solid #87795e; border-radius:10px;
+  padding:8px 10px; box-shadow:0 3px 14px #25352538;
+}
+.house-map-care button,.house-map-care select { font:600 13px/1.25 system-ui,sans-serif;
+  border:1px solid #b2baa9; border-radius:7px; background:#f3f2e8; color:#2c422e; }
+.house-map-care select { max-width:100%; min-height:42px; }
+.house-map-care button:disabled { opacity:.65; }
+.house-map-care .house-map-buttons + .house-map-buttons { margin-top:4px; }
+.house-room-tools { position:relative; margin-top:6px; }
+.house-room-tools .construction-entry { position:absolute; right:0; top:2px; }
+.house-visit-details { border-bottom:1px solid var(--line); padding:2px 0; }
+.house-visit-details summary { cursor:pointer; min-height:44px; padding:11px 4px; box-sizing:border-box; font-weight:700; }
+.house-room-tools summary { padding-right:110px; }
+.house-visit-details[open] { padding-bottom:10px; }
+.house-active-routines { padding:8px 10px; margin-top:6px; border-left:3px solid var(--pine); }
+.house-active-routines ul { list-style:none; margin:2px 0 0; padding:0; font-size:.88rem; }

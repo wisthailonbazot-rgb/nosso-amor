@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { useSomJogo } from '../useSomJogo'
 import { advanceRunner, tickRunner, IMPULSO, VEL_INICIAL, TETO_PONTOS, PET_X, nascer } from '../world/runnerPhysics.js'
 import { useRunnerSurface, surfaceStyle } from '../world/runnerSurface.jsx'
 import './PetRunner.css'
@@ -31,6 +32,7 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   const jogoRef = useRef(null)
   const relogio = useRelogioJogoPet(ativo)
   const pausado = relogio.fase === 'pausado'
+  const som = useSomJogo('corrida', ativo && !pausado)
   const [placar, setPlacar] = useState({ pontos: 0, vidas: 3, rodando: false })
   const [fim, setFim] = useState(null)
   const [dim, setDim] = useState({ w: LARGURA_ARTE, h: 150, chao: 150 - CHAO_DO_FUNDO })
@@ -96,7 +98,7 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
     relogio.iniciar()
     quadroRef.current.focus({ preventScroll: true })
     setPlacar({ pontos: 0, vidas: 3, rodando: true })
-    window.casalSound?.('game')
+    som('inicio')
   }
 
   function pular() {
@@ -105,7 +107,7 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
     j.abaixado = 0
     j.vy = IMPULSO
     j.noAr = true
-    window.casalSound?.('game')
+    som('pulo')
   }
 
   /** Abaixar dura pouco e sozinho: segurar abaixado o jogo inteiro seria trapaça. */
@@ -115,11 +117,12 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
     if (j.noAr) {
       // no ar, abaixar puxa ele pro chão — é como se jogasse o peso pra baixo,
       // e serve pra corrigir um pulo dado cedo demais
+      if (j.vy < 3.2) som('queda')
       j.vy = Math.max(j.vy, 3.2)
       return
     }
+    if (!j.abaixado) som('abaixar')
     j.abaixado = 34
-    window.casalSound?.('game')
   }
 
   // ---------------------------------------------------------------- gestos
@@ -203,8 +206,13 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
 
     let quadro = 0
     const sync = j => setPlacar({ pontos:j.pontos, vidas:j.vidas, rodando:true })
-    const point = j => { sync(j); window.casalSound?.('success') }
-    const tick = j => tickRunner(j,dim.w,point,sync,terminar)
+    const point = j => { sync(j); som('petisco') }
+    const hit = j => { sync(j); som('impacto') }
+    const tick = j => {
+      const noAr = j.noAr
+      tickRunner(j, dim.w, point, hit, terminar)
+      if (noAr && !j.noAr && j.rodando) som('pouso')
+    }
     const laco = () => {
       if (!relogio.jogando()) return
       const j = jogoRef.current
@@ -218,6 +226,7 @@ export default function PetRunner({ pet, aoComecar, aoTerminar, telaCheia = fals
   }, [pet, dim.w, dim.h, dim.chao, ativo, relogio.fase, view.ready])
 
   function terminar(j) {
+    som(j.pontos >= TETO_PONTOS ? 'vitoria' : 'fim')
     j.rodando = false
     const dur = relogio.encerrar()
     setPlacar({ pontos: j.pontos, vidas: Math.max(0, j.vidas), rodando: false })

@@ -60,6 +60,7 @@ test('foley em Casa, Pet e bairro com gestos reais', {timeout:240000}, async t=>
         await button('Planta 2D').click()
         await page.locator('canvas.lot-canvas').waitFor()
       }
+      await page.getByText('Rotinas de Sala',{exact:true}).click()
       await button('Descanso').click()
       const start=button('Começar com Lua')
       await start.click()
@@ -75,6 +76,7 @@ test('foley em Casa, Pet e bairro com gestos reais', {timeout:240000}, async t=>
       await page.goto('/pet')
       await page.locator('.pet-garden-view[data-renderer="webgl"],.pet-garden-view[data-renderer="fallback"]').waitFor()
       const care=page.getByRole('group',{name:'Cuidados do bichinho'})
+      await button('Cuidar de Lua').click()
       await care.getByRole('button',{name:'Carinho',exact:true}).click()
       await heard('carinho')
       await care.getByRole('button',{name:'Escovar',exact:true}).click()

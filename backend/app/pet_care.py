@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -66,9 +66,6 @@ MESS_KINDS = ("poop", "puddle", "fur", "crumbs")
 XP = {"feed": 3, "play": 6, "bathe": 4, "clean": 2, "pet": 1}
 LEVEL_STEP = 60           # o nivel N->N+1 custa 60*N de experiencia
 MAX_LEVEL = 20
-
-PET_COOLDOWN_MIN = 240    # carinho de graca so de 4 em 4 horas
-CARE_INTERVAL = {"escovar": timedelta(hours=4), "chamar": timedelta(seconds=30)}
 
 
 def care_blocked(pet: Pet, action: str) -> str | None:
@@ -439,19 +436,3 @@ def hours_until_empty(pet: Pet, stat: str) -> float | None:
     if rate <= 0:
         return None
     return round(getattr(pet, stat) / rate, 1)
-
-
-def toy_ready_at(pet: Pet, code: str) -> datetime | None:
-    raw = (pet.toy_cooldowns or {}).get(code)
-    if not raw:
-        return None
-    try:
-        return datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-
-
-def set_toy_cooldown(pet: Pet, code: str, minutes: int, now: datetime) -> None:
-    cooldowns = dict(pet.toy_cooldowns or {})
-    cooldowns[code] = (now + timedelta(minutes=max(0, minutes))).isoformat()
-    pet.toy_cooldowns = cooldowns

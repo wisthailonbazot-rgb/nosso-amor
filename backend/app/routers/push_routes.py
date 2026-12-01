@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from .. import push
+from .. import push, settings_store
 from ..clock import utcnow
 from ..config import PUSH_ENABLED, VAPID_PUBLIC_KEY
 from ..db import get_db
@@ -238,18 +238,12 @@ avisos = APIRouter(prefix="/api/notifications", tags=["push"])
 def list_notifications(
     user: User = Depends(current_user), db: Session = Depends(get_db), limit: int = 40
 ) -> dict:
-    rows = (
-        db.query(Notification)
-        .filter(Notification.user_id == user.id)
-        .order_by(Notification.created_at.desc())
-        .limit(min(limit, 100))
-        .all()
-    )
-    unread = (
-        db.query(Notification)
-        .filter(Notification.user_id == user.id, Notification.read_at.is_(None))
-        .count()
-    )
+    share = settings_store.get(db, "cycle_privacy")["share"]
+    visible = db.query(Notification).filter_by(user_id=user.id)
+    if not user.tracks_cycle and share not in ("resumo", "completo"):
+        visible = visible.filter(Notification.kind != "ciclo")
+    rows = visible.order_by(Notification.created_at.desc()).limit(min(limit, 100)).all()
+    unread = visible.filter(Notification.read_at.is_(None)).count()
     return {
         "unread": unread,
         "items": [
@@ -257,7 +251,7 @@ def list_notifications(
                 "id": n.id,
                 "kind": n.kind,
                 "title": n.title,
-                "body": n.body,
+                "body": "" if n.kind == "ciclo" and not user.tracks_cycle and share == "resumo" else n.body,
                 "url": n.url,
                 "read": n.read_at is not None,
                 "created_at": moment_iso(n.created_at),

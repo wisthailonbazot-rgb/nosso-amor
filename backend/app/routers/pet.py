@@ -15,11 +15,11 @@ Duas travas que valem repetir, porque sao do tipo que some sem ninguem ver:
 from __future__ import annotations
 
 import sqlite3
-from datetime import timedelta, timezone
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import false, func, update
+from sqlalchemy import false, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -160,29 +160,9 @@ def _item(db: Session, code: str, subcategory: str | None = None) -> ShopItem:
     return item
 
 
-def _care_deadlines(db: Session, pet: Pet) -> dict:
-    # O histórico já é por bichinho e sobrevive à troca de dono do gesto ou de
-    # pet ativo. Um banco antigo simplesmente começa com os dois prazos livres.
-    latest = (
-        db.query(PetInteraction.action, func.max(PetInteraction.created_at))
-        .filter(PetInteraction.pet_id == pet.id, PetInteraction.action.in_(pet_care.CARE_INTERVAL))
-        .group_by(PetInteraction.action).all()
-    )
-    return {
-        action: (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) + pet_care.CARE_INTERVAL[action]
-        for action, last in latest
-    }
-
-
-def _care_options(db: Session, pet: Pet) -> dict:
-    deadlines = _care_deadlines(db, pet)
-    return {
-        action: {
-            "ready_at": moment_iso(deadlines.get(action)),
-            "blocked": pet_care.care_blocked(pet, action),
-        }
-        for action in pet_care.CARE_INTERVAL
-    }
+def _care_options(pet: Pet) -> dict:
+    return {action: {"ready_at": None, "blocked": pet_care.care_blocked(pet, action)}
+            for action in ("escovar", "chamar")}
 
 
 def pet_out(db: Session, pet: Pet) -> dict:
@@ -232,19 +212,10 @@ def pet_out(db: Session, pet: Pet) -> dict:
         ],
         "born_at": moment_iso(pet.born_at),
         "last_interaction_at": moment_iso(pet.last_interaction_at),
-        "can_cuddle_at": moment_iso(_cuddle_ready(pet)),
-        "care": _care_options(db, pet),
-        "toy_ready": {
-            code: moment_iso(pet_care.toy_ready_at(pet, code))
-            for code in (pet.toy_cooldowns or {})
-        },
+        "can_cuddle_at": None,
+        "care": _care_options(pet),
+        "toy_ready": {},
     }
-
-
-def _cuddle_ready(pet: Pet):
-    if not pet.last_petted_at:
-        return None
-    return pet.last_petted_at + timedelta(minutes=pet_care.PET_COOLDOWN_MIN)
 
 
 def _log(db: Session, pet: Pet, user: User, action: str, code: str, effect: dict) -> PetInteraction:
@@ -332,24 +303,16 @@ def read(user: User = Depends(current_user), db: Session = Depends(get_db)) -> d
 @router.get("/items")
 def items(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """O que voces tem pra cuidar dele. A tela nao inventa: a lista vem daqui."""
-    pet = get_pet(db, lock=False)
-    # Esta rota abre junto com `GET /api/pet`. Ela só precisa de inventário e
-    # cooldowns absolutos; não usa fome, higiene ou sujeira. Envelhecer e gravar
-    # aqui fazia as duas requisições lerem e tentarem atualizar o mesmo Pet ao
-    # mesmo tempo. No SQLite, duas transações que tentam promover leitura para
-    # escrita entram em deadlock (`database is locked`) e a tela inteira dava
-    # 500. O endpoint principal continua sendo a única fonte do decay.
+    # A consulta de inventário é somente leitura; o decay pertence a GET /api/pet.
     rows = (
         db.query(ShopItem)
         .filter(ShopItem.category == "pet", ShopItem.active.is_(True))
         .order_by(ShopItem.sort_order)
         .all()
     )
-    now = utcnow()
     out = []
     for item in rows:
         quantity = owns(db, user, item)
-        ready = pet_care.toy_ready_at(pet, item.code)
         out.append(
             {
                 "code": item.code,
@@ -358,9 +321,9 @@ def items(user: User = Depends(current_user), db: Session = Depends(get_db)) -> 
                 "price": item.price,
                 "consumable": item.consumable,
                 "quantity": quantity,
-                "effect": item.item_metadata or {},
-                "ready_at": moment_iso(ready),
-                "ready": quantity > 0 and (ready is None or ready <= now),
+                "effect": {k: v for k, v in (item.item_metadata or {}).items() if k != "cooldown_min"},
+                "ready_at": None,
+                "ready": quantity > 0,
             }
         )
     return {"items": out}
@@ -579,9 +542,6 @@ def _care(action: str, pet_id: int, db: Session, user: User) -> dict:
     blocked = pet_care.care_blocked(pet, action)
     if blocked:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, blocked)
-    ready = _care_deadlines(db, pet).get(action)
-    if ready and ready > now:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Esse cuidado já foi feito. Aguarde o descanso.")
     changes = {"hygiene": 4} if action == "escovar" else {}
     result = pet_care.touch(db, pet, changes, action, now)
     entry = _log(db, pet, user, action, "", result["applied"])
@@ -633,24 +593,13 @@ def play(payload: ItemIn, user: User = Depends(current_user), db: Session = Depe
     if owns(db, user, item) <= 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Vocês não têm {item.name}")
 
-    now = utcnow()
-    ready = pet_care.toy_ready_at(pet, item.code)
-    if ready is not None and ready > now:
-        minutes = int((ready - now).total_seconds() // 60) + 1
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            f"{pet.name} já cansou de {item.name.lower()}. Volta em {minutes} min.",
-        )
-
     effect = dict(item.item_metadata or {})
-    cooldown = int(effect.pop("cooldown_min", 30))
     if effect.get("energy", 0) < 0 and pet.energy < abs(int(effect["energy"])):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, f"{pet.name} está sem energia pra brincar"
         )
 
     result = pet_care.touch(db, pet, effect, "play")
-    pet_care.set_toy_cooldown(pet, item.code, cooldown, now)
     _log(db, pet, user, "play", item.code, result["applied"])
     missions.record(db, "pet_play")
     return _respond(db, pet, {"used": item.name, **result})
@@ -680,10 +629,9 @@ def play(payload: ItemIn, user: User = Depends(current_user), db: Session = Depe
 PREMIO_MINIMO = 6
 PREMIO_MAXIMO = 22
 
-# O que um carinho rende, e o tamanho da janela em segundos (o mesmo descanso
-# de 4 horas que ja existia, so que em segundos, pra virar chave de duplicidade).
+# Somente o prêmio em moedas tem uma janela por bichinho.
 PREMIO_CARINHO = 12
-PET_COOLDOWN_SEG = pet_care.PET_COOLDOWN_MIN * 60
+JANELA_PREMIO_CARINHO = timedelta(hours=4)
 
 
 @router.post("/game")
@@ -757,52 +705,22 @@ def game(payload: GameIn, user: User = Depends(current_user), db: Session = Depe
 
 @router.post("/cuddle")
 def cuddle(user: User = Depends(current_user), db: Session = Depends(get_db), pet_id: int | None = None) -> dict:
-    """Carinho de graca — com hora marcada.
-
-    Existe de proposito COM descanso de 4 horas: um afago ilimitado seria o
-    "botao sem consequencia" que foi descartado na decisao da secao 8.2, e
-    esvaziaria o motivo de comprar comida e brinquedo.
-    """
     pet = _require_pet(db, pet_id)
     now = utcnow()
-    ready = _cuddle_ready(pet)
-    if ready is not None:
-        if ready.tzinfo is None:
-            ready = ready.replace(tzinfo=now.tzinfo)
-        if ready > now:
-            minutes = int((ready - now).total_seconds() // 60) + 1
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                f"{pet.name} já recebeu carinho. Daqui a {minutes} min ele quer de novo.",
-            )
     result = pet_care.touch(db, pet, {"happiness": 4}, "pet", now)
-    pet.last_petted_at = now.replace(tzinfo=None)
     _log(db, pet, user, "pet", "", result["applied"])
 
-    # CUIDAR PAGA. Ate 26/08 o bichinho so tirava dinheiro do casal: comida,
-    # brinquedo, acessorio, licenca de especie — e nenhuma das coisas que se
-    # faz com ele de graca devolvia nada. Dava a impressao (correta) de que
-    # cuidar era despesa e so o minigame era renda.
-    #
-    # O carinho ja tem descanso de 4 horas, entao ele e o lugar certo pra isso:
-    # a torneira ja esta fechada por um limite que existe por outro motivo, e
-    # nao precisa de regra nova. Sao no maximo 6 janelas por dia, e quem esta
-    # com o bichinho doente ou imundo nao chega perto disso.
-    #
-    # A chave e a JANELA, nao o instante: dois toques no mesmo segundo
-    # (`_cuddle_ready` ainda deixa o segundo passar se o primeiro nao commitou)
-    # cairiam na mesma chave e pagariam uma vez so. Datar pelo relogio exato
-    # pagaria duas — e a licao do `match_id` dos minijogos.
-    janela = int(now.timestamp() // (PET_COOLDOWN_SEG or 1))
-    premio = economy.try_earn(
-        db,
-        user.id,
-        PREMIO_CARINHO,
-        "pet",
-        reference="cuddle",
-        note=f"Carinho no {pet.name}",
-        dedupe_key=f"cuddle:{user.id}:{pet.id}:{janela}",
-    )
+    # A coluna legada marca o afago premiado. Repetir o gesto não adia o bônus.
+    paid_at = pet.last_petted_at
+    premio = None
+    if paid_at is None or now.replace(tzinfo=None) >= paid_at + JANELA_PREMIO_CARINHO:
+        janela = int(now.timestamp() // JANELA_PREMIO_CARINHO.total_seconds())
+        premio = economy.try_earn(
+            db, user.id, PREMIO_CARINHO, "pet", reference="cuddle", note=f"Carinho no {pet.name}",
+            dedupe_key=f"cuddle:{user.id}:{pet.id}:{janela}",
+        )
+        if premio:
+            pet.last_petted_at = now.replace(tzinfo=None)
     body = _respond(db, pet, {**result, "coins": PREMIO_CARINHO if premio else 0})
     if premio:
         publish("wallet", {"balance": economy.balance(db, user.id)}, to_user=user.id)

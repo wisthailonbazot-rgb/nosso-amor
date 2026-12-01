@@ -133,6 +133,12 @@ porque saber de onde veio cada arquivo tem valor mesmo quando não é obrigatór
 
 O miado de Dan Crosby e suas cópias acompanham o jogo sob [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). As tomadas de capivara de Sávio Freire Bruno e seus recortes em Ogg e MP3 acompanham o jogo sob [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). A tabela identifica as fontes e a seção de conversão registra as alterações feitas para o jogo.
 
+## Álbum de aventuras
+
+O arquivo `foley.mp3` reúne amostras locais com volume ajustado e pequenos recortes para a escrita. A capa e as folhas usam bookOpen, bookClose, bookFlip1–3 e bookPlace1–2 de Kenney. [50 RPG sound effects, CC0](https://opengameart.org/content/50-rpg-sound-effects)
+
+Os sons de lápis e borracha são pencil_write de NachtmahrTV e pencil_erase de damsur, reunidos por AntumDeluge. [Pencil Sounds, CC0](https://opengameart.org/content/pencil-sounds)
+
 ## Outros recursos do jogo
 
 Os sons do Kenney estão identificados nas tabelas acima. A edição 3D da casa também utiliza modelos do Furniture Kit que o dono forneceu em novembro. A relação por peça está em [Recursos dos móveis](../modelos/moveis/RECURSOS.md).

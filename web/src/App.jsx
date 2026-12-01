@@ -6,6 +6,7 @@ import Icon from './components/Icon'
 import AvisosAoVivo from './components/AvisosAoVivo'
 import Login from './screens/Login'
 import Home from './screens/Home'
+import Arcade, { ArcadeGame } from './screens/Arcade'
 import Cycle from './screens/Cycle'
 import Chat from './screens/Chat'
 import More from './screens/More'
@@ -40,44 +41,24 @@ function LoadingScreen(){
   return <div className="full-center" role="status" aria-label="Carregando tela"><div className="spinner"/></div>
 }
 
-const TABS = [
-  { to: '/', icon: 'home', label: 'Início', end: true },
-  { to: '/ciclo', icon: 'flower', label: 'Ciclo' },
-  { to: '/chat', icon: 'chat', label: 'Chat' },
-  { to: '/jogos', icon: 'game', label: 'Jogos' },
-  { to: '/pet', icon: 'paw', label: 'Bichinho' },
-  { to: '/mais', icon: 'dots', label: 'Mais' },
-]
-
-function TabBar() {
-  const unread = useStore((s) => s.unread)
-  const naoLidas = useStore((s) => s.naoLidas)
-  const user = useStore((s) => s.user)
-  const privacy = useStore((s) => s.cyclePrivacy)
-
-  // O modulo de ciclo some pra quem nao registra quando ela escolheu nao dividir.
-  const hideCycle = !user?.tracks_cycle && privacy?.share === 'nada'
-  const tabs = TABS.filter((t) => t.to !== '/ciclo' || !hideCycle)
-
-  return (
-    <nav className="tabbar">
-      {tabs.map((tab) => (
-        <NavLink key={tab.to} to={tab.to} end={tab.end}>
-          <Icon name={tab.icon} size={23} />
-          <span>{tab.label}</span>
-          {tab.to === '/mais' && unread > 0 && (
-            <span className="tab-dot">{unread > 9 ? '9+' : unread}</span>
-          )}
-          {/* O número de mensagens por ler, na aba do Chat. Antes só existia a
-              bolinha de "avisos" na aba Mais, e mensagem nova não aparecia em
-              lugar nenhum dentro do app. */}
-          {tab.to === '/chat' && naoLidas > 0 && (
-            <span className="tab-dot">{naoLidas > 9 ? '9+' : naoLidas}</span>
-          )}
-        </NavLink>
-      ))}
+function WorldHeader() {
+  const coupleName = useStore(s => s.couple?.name)
+  const homeName = coupleName && coupleName !== 'Nosso app' ? coupleName : 'Nosso lugar'
+  const unread = useStore(s => s.unread)
+  const messages = useStore(s => s.naoLidas)
+  return <header className="world-header">
+    <nav aria-label="Navegação principal" className="world-header-inner">
+      <NavLink to="/casa" className="world-brand" aria-label={homeName + ', voltar à casa'}>
+        <span className="world-seal"><Icon name="home" size={20}/></span>
+        <span>{homeName}</span>
+      </NavLink>
+      <div className="world-utilities">
+        <NavLink to="/nos" aria-label="Nossa escrivaninha" title="Nossa escrivaninha"><Icon name="calendar" size={19}/><span>Escrivaninha</span></NavLink>
+        <NavLink to="/chat" aria-label={messages ? `Chat, ${messages} por ler` : 'Chat'} title="Chat"><Icon name="chat" size={20}/>{messages > 0 && <b>{messages > 9 ? '9+' : messages}</b>}</NavLink>
+        <NavLink to="/avisos" aria-label={unread ? `Avisos, ${unread} por ler` : 'Avisos'} title="Avisos"><Icon name="bell" size={20}/>{unread > 0 && <b>{unread > 9 ? '9+' : unread}</b>}</NavLink>
+      </div>
     </nav>
-  )
+  </header>
 }
 
 function ScrollTop() {
@@ -90,6 +71,8 @@ function ScrollTop() {
 
 export default function App() {
   const { ready, user, boot } = useStore()
+  const { pathname } = useLocation()
+  const wide = ['/', '/casa', '/cidade', '/pet', '/loja', '/nos', '/momentos', '/jogos'].includes(pathname.split('/').slice(0, 2).join('/'))
 
   useEffect(() => {
     boot()
@@ -115,12 +98,16 @@ export default function App() {
       {/* Fora das rotas de proposito: e o que faz o cutucao e a mensagem do
           parceiro chegarem em QUALQUER tela, e nao so na que ouve o evento. */}
       <AvisosAoVivo />
-      <main className="app-main">
+      <WorldHeader />
+      <main className={wide ? 'app-main world-wide' : 'app-main'} id="principal">
         <Suspense fallback={<LoadingScreen/>}><Routes>
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<Navigate to="/casa" replace />} />
+          <Route path="/nos" element={<Home />} />
           <Route path="/ciclo/*" element={<Cycle />} />
           <Route path="/chat" element={<Chat />} />
-          <Route path="/jogos/*" element={<Games />} />
+          <Route path="/jogos" element={<Arcade />} />
+          <Route path="/jogos/:jogo" element={<ArcadeGame Games={Games} />} />
+          <Route path="/jogos/*" element={<Navigate to="/jogos" replace />} />
           <Route path="/pet" element={<PetScreen />} />
           <Route path="/mais" element={<More />} />
           <Route path="/casa" element={<House />} />
@@ -136,7 +123,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes></Suspense>
       </main>
-      <TabBar />
+
     </div>
   )
 }

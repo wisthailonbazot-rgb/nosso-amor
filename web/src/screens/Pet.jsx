@@ -30,12 +30,6 @@ const CARE = [
   { action: 'chamar', path: 'call', label: 'Chamar', icon: 'paw' },
 ]
 
-function espera(readyAt, now) {
-  const seconds = Math.ceil((Date.parse(readyAt) - now) / 1000)
-  if (!(seconds > 0)) return ''
-  return seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`
-}
-
 /**
  * O retrato pequeno de um bichinho, pra fila de troca.
  *
@@ -97,11 +91,12 @@ export default function Pet() {
   const [pets, setPets] = useState([])
   const [species, setSpecies] = useState([])
   const [items, setItems] = useState([])
+  const [carePet, setCarePet] = useState(null)
+  const careTrigger = useRef(null)
   const [tab, setTab] = useState('comida')
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState(null)
   const [scene, setScene] = useState(null)
-  const [now, setNow] = useState(Date.now)
   const currentPet = useRef(null)
   const palcoRef = useRef(null)
   const sceneAudio = useRef(null)
@@ -125,11 +120,11 @@ export default function Pet() {
     if (!samePet) {
       sceneAudio.current?.setTarget(null)
       setScene(null)
+      setCarePet(null)
       setStatus(null)
     }
     currentPet.current = next
     setPet(next)
-    setNow(Date.now())
     setPets((list) => (next.household || list).map((p) => p.id === next.id ? {
       ...p, name: next.name, level: next.level, growth: next.growth,
       mood: next.mood, sick: next.sick, worst: Math.min(...Object.values(next.stats)),
@@ -198,17 +193,6 @@ export default function Pet() {
   const stagePet = useMemo(() => (
     scene && scene.petId === pet?.id ? { ...pet, action: scene.action, actionKey: scene.actionKey, prop: scene.code } : pet
   ), [pet, scene])
-
-  useEffect(() => {
-    const deadlines = [pet?.can_cuddle_at, ...Object.values(pet?.care || {}).map((o) => o.ready_at),
-      ...Object.values(pet?.toy_ready || {})]
-    const remaining = deadlines.map((d) => Date.parse(d) - now).filter((ms) => ms > 0)
-    if (!remaining.length) return
-    const nearest = Math.min(...remaining)
-    const unit = nearest <= 60000 ? 1000 : 60000
-    const timer = setTimeout(() => setNow(Date.now()), nearest % unit || unit)
-    return () => clearTimeout(timer)
-  }, [pet, now])
 
   // O decaimento pode liberar uma escovação (ou o descanso devolver energia)
   // mesmo que ninguém toque na tela. Reconfere só enquanto há bloqueio de estado.
@@ -348,18 +332,6 @@ export default function Pet() {
       if (mounted.current) setBusy('')
     }
   }
-  /**
-   * Fazer carinho com o DEDO, passando a mao nele no palco.
-   *
-   * O botao "Carinho" continua existindo — mas botao e botao. Passar a mao em
-   * cima do bichinho e o gesto que o dono pediu quando falou do Kinectimals, e
-   * e o unico que parece carinho de verdade.
-   *
-   * A regra ja travada continua valendo: a REACAO e sempre, o PREMIO tem hora.
-   * Fora da janela o servidor recusa com 400, e aqui isso vira um aviso
-   * tranquilo — nao um erro vermelho. Ele reagiu de qualquer jeito; o que
-   * estava em descanso era a alegria, nao o afeto.
-   */
   const [soltando, setSoltando] = useState(null)
 
   /** Dispensa um bichinho. O servidor recusa se for o último. */
@@ -381,16 +353,10 @@ export default function Pet() {
     setBusy('')
   }
 
-  const afagoRef = useRef(0)
   async function aoAfagar(acao) {
     if (acao !== 'carinho' || pending.current) return
-    const agora = Date.now()
-    if (agora - afagoRef.current < 3500) return
-    afagoRef.current = agora
     sceneAudio.current?.play(pet.species,'carinho')
-    const descanso = espera(pet.can_cuddle_at, agora)
-    if (descanso) setStatus({ kind: 'warn', text: `Carinho recebido. Próximo bônus em ${descanso}.` })
-    else await act('cuddle', undefined, `${pet.name} adorou o carinho.`)
+    await act('cuddle', undefined, `${pet.name} adorou o carinho.`)
   }
 
   async function trocarPara(alvo) {
@@ -409,6 +375,18 @@ export default function Pet() {
     finally { pending.current = false; setBusy('') }
   }
 
+  const careOpen = !!pet?.chosen && (carePet === pet.id || !!play.game)
+  useEffect(() => {
+    if (!careOpen || play.game) return
+    const closeCare = event => {
+      if (event.key !== 'Escape') return
+      setCarePet(null)
+      careTrigger.current?.focus()
+    }
+    window.addEventListener('keydown', closeCare)
+    return () => window.removeEventListener('keydown', closeCare)
+  }, [careOpen, play.game])
+
   const shown = useMemo(() => items.filter((i) => i.subcategory === tab), [items, tab])
   if (!pet) return status?.kind === 'error'
     ? <div className="card center"><Icon name="paw" size={42} /><p>{status.text}</p><button className="btn btn-primary" onClick={reload}>Tentar de novo</button></div>
@@ -418,9 +396,8 @@ export default function Pet() {
   function requestCare(action) {
     const care = CARE.find((c) => c.action === action)
     const option = pet.care?.[action]
-    const motivo = option?.blocked || espera(action === 'carinho' ? pet.can_cuddle_at : option?.ready_at, Date.now())
-    if (motivo) {
-      setStatus({ kind: 'warn', text: option?.blocked || `Aguarde ${motivo} para repetir.` })
+    if (option?.blocked) {
+      setStatus({ kind: 'warn', text: option.blocked })
       return
     }
     return act(care.path, undefined, `${pet.name} ganhou um carinho.`,action==='carinho' ? 'carinho' : null)
@@ -476,7 +453,7 @@ export default function Pet() {
         toda embaixo — o bichinho ficava pequeno e longe do que se faz com ele.
         Com as opções em pé, do lado, sobra altura pro cenário e o arrasto vira
         um caminho curto: o item sai da lateral e cai em cima dele. */}
-    <div className="pet-arena">
+    <div className="pet-arena" data-care-open={careOpen}>
       {/* `--pet-ceu` é o conserto do quadrado verde: a sobra da caixa acima do
           canvas recebe a cor do céu QUE O DESENHO usa naquela hora, em vez de
           ter um fundo próprio de outra época. Ver `corDoCeu` em petCena.js. */}
@@ -485,7 +462,7 @@ export default function Pet() {
         style={{ '--pet-ceu': corDoCeuAgora() }}
         className={`pet-stage pet-garden-frame card ${pet.sick ? 'sick' : ''} ${arrasto ? (arrasto.sobre ? 'alvo-aceso' : 'alvo') : ''}`}
       >
-        <PetStage3D key={pet.id} pet={stagePet} onPoke={aoAfagar} onCall={() => requestCare('chamar')}
+        <PetStage3D key={pet.id} pet={stagePet} onPoke={aoAfagar} onInspect={() => setCarePet(pet.id)} onCall={() => requestCare('chamar')}
           arrastando={!!arrasto} playGame={play.game}>
           <div className="pet-garden-caption">
             <strong>Jardim da serra</strong>
@@ -519,10 +496,14 @@ export default function Pet() {
             <i><b style={{ width: `${pet.xp_ratio * 100}%` }} /></i>
           </div>
         </div>
+        {!play.game && !arrasto && <button type="button" ref={careTrigger} className="garden-care-trigger"
+          aria-controls="garden-inventory garden-care" aria-expanded={careOpen} onClick={() => setCarePet(careOpen ? null : pet.id)}>
+          <Icon name={careOpen ? 'close' : 'paw'} size={17}/>{careOpen ? 'Fechar cuidados' : 'Cuidar de ' + pet.name}
+        </button>}
         {arrasto && <span className="pet-stage-dica">{arrasto.sobre ? `Solte para dar ${arrasto.name}` : `Arraste até ${pet.name}`}</span>}
       </div>
 
-      <div className="pet-lateral">
+      <div id="garden-inventory" className="pet-lateral" hidden={!careOpen}>
         <div className="pet-tabs">{[['comida', 'Comer', 'bag'], ['brinquedo', 'Brincar', 'game'], ['acessorio', 'Vestir', 'sparkle']].map(([code, label, ic]) => (
           <button key={code} className={tab === code ? 'active' : ''} onClick={() => setTab(code)} title={label}>
             <Icon name={ic} size={15} /><span>{label}</span>
@@ -530,27 +511,13 @@ export default function Pet() {
         ))}</div>
         {(tab === 'brinquedo' || play.game) && <PetStagePlayControls play={play} />}
         <div className="pet-items">{shown.map((item) => {
-          // POR QUE ESTE ITEM NAO PODE SER USADO AGORA — dito no cartao, antes
-          // do toque.
-          //
-          // O botao so ficava cinza, e cinza nao explica nada: o dono tentou dar
-          // sushi, nao aconteceu nada (ou apareceu um erro vermelho depois) e
-          // leu como app quebrado. Sao tres motivos diferentes e cada um tem uma
-          // saida diferente — comprar mais, esperar o brinquedo, ou dar comida
-          // mais tarde —, entao cada um diz o seu.
           const cheio = item.effect.hunger && pet.stats?.hunger >= 100
           const limpo = item.effect.hygiene && !item.effect.hunger && pet.stats?.hygiene >= 100
-          const motivo = item.quantity <= 0
-            ? 'acabou'
-            : tab === 'brinquedo' && espera(pet.toy_ready?.[item.code], now)
-              ? 'descansando'
-              : tab === 'brinquedo' && -item.effect.energy > pet.stats.energy
-                ? 'sem energia'
-                : cheio
-                  ? 'sem fome'
-                  : limpo
-                    ? 'já limpo'
-                    : ''
+          const motivo = item.quantity <= 0 ? 'acabou'
+            : tab === 'brinquedo' && -item.effect.energy > pet.stats.energy ? 'sem energia'
+            : cheio ? 'sem fome'
+            : limpo ? 'já limpo'
+            : ''
           const can = !motivo
           const path = tab === 'comida' && item.effect.hygiene ? 'bathe' : tab === 'comida' ? 'feed' : tab === 'brinquedo' ? 'play' : 'accessory'
           const vestido = pet.accessories?.[item.effect.slot] === item.code
@@ -570,11 +537,10 @@ export default function Pet() {
         })}</div>
       </div>
     </div>
-    <div className="pet-cuidados-compartilhados" role="group" aria-label="Cuidados do bichinho">
+    <div id="garden-care" className="pet-cuidados-compartilhados" hidden={!careOpen} role="group" aria-label="Cuidados do bichinho">
       {CARE.map(({ action, label, icon }) => {
         const option = pet.care?.[action]
-        const prazo = action === 'carinho' ? pet.can_cuddle_at : option?.ready_at
-        const motivo = option?.blocked || espera(prazo, now)
+        const motivo = option?.blocked
         return <button key={action} className="btn btn-ghost" disabled={!!busy || !!motivo}
           onClick={() => requestCare(action)}>
           <Icon name={icon} size={17} />
@@ -583,7 +549,7 @@ export default function Pet() {
       })}
     </div>
     </div>
-    {!shown.some((i) => i.quantity) && <Link to="/loja" className="btn btn-accent btn-block"><Icon name="bag" size={17} /> Ir comprar na loja</Link>}
+    {careOpen && !shown.some((i) => i.quantity) && <Link to="/loja" className="btn btn-accent btn-block"><Icon name="bag" size={17} /> Ir comprar na loja</Link>}
     <PetRoutinePanel key={pet.id} />
     {arrasto && (
       <span

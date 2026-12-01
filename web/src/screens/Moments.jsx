@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { api, mediaUrl } from '../api'
 import { subscribe, useStore } from '../store'
 import Icon from '../components/Icon'
+
 import { prettyDay, stamp, today } from '../lib/dates'
 
+const AdventureAlbum = lazy(() => import('../components/album/AdventureAlbum'))
 const REACOES = ['❤️', '😍', '🥺', '😂', '🔥']
 
 function Novo({ aoCriar, aoCancelar }) {
@@ -96,6 +98,9 @@ function Novo({ aoCriar, aoCancelar }) {
 
 export default function Moments() {
   const { user } = useStore()
+  const [view,setView] = useState('album')
+  const [albumMoment,setAlbumMoment] = useState(null)
+  const consumed = useCallback(()=>setAlbumMoment(null),[])
   const [itens, setItens] = useState([])
   const [temMais, setTemMais] = useState(false)
   const [criando, setCriando] = useState(false)
@@ -130,10 +135,17 @@ export default function Moments() {
         <h1 className="screen-title" style={{ margin: 0 }}>
           Momentos
         </h1>
-        <button className="btn-accent btn-sm" onClick={() => setCriando((v) => !v)}>
+        {import.meta.env.VITE_PERSONAL_ALBUM_URL &&
+          <a className="btn-primary btn-sm" rel="noreferrer" href={import.meta.env.VITE_PERSONAL_ALBUM_URL}>Meu álbum pessoal</a>}
+        {view==='mural' && <button className="btn-accent btn-sm" aria-label="Novo momento" onClick={() => setCriando((v) => !v)}>
           <Icon name={criando ? 'close' : 'plus'} size={15} />
-        </button>
+        </button>}
       </div>
+      <nav className="ab-tabs" aria-label="Ver momentos">
+        <button aria-pressed={view==='album'} onClick={()=>setView('album')}>{import.meta.env.VITE_PERSONAL_ALBUM_URL ? 'Álbum de teste' : 'Álbum de aventuras'}</button>
+        <button aria-pressed={view==='mural'} onClick={()=>setView('mural')}>Mural</button>
+      </nav>
+      {view==='album' ? <Suspense fallback={<p>Carregando o álbum…</p>}><AdventureAlbum moment={albumMoment} consumed={consumed}/></Suspense> : <>
 
       {erro && <div className="alert alert-error">{erro}</div>}
 
@@ -166,6 +178,7 @@ export default function Moments() {
               )}
 
               {m.caption && <p style={{ margin: m.thumb ? '10px 0 6px' : '0 0 6px' }}>{m.caption}</p>}
+              <button className="ab-paste" onClick={()=>{setAlbumMoment(m);setView('album')}}>Colar no álbum</button>
 
               <div className="row between">
                 <span className="muted tiny">
@@ -224,6 +237,7 @@ export default function Moments() {
           ver mais antigos
         </button>
       )}
+      </>}
     </>
   )
 }

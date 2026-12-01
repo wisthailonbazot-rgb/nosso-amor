@@ -42,6 +42,7 @@ test(
         accessories: { neck: 'lenco' }
       })
       await page.route('**/api/pet', (r) => r.fulfill({ json: { pet: pet() } }))
+      await page.route('**/api/pet/game', r => r.fulfill({ json: { pet: pet(), coins: 0 } }))
       const url = server.resolvedUrls.local[0] + 'tests/runner-games.html'
       if (shots) await mkdir(shots, { recursive: true })
       async function shot(locator, name) {
@@ -103,6 +104,7 @@ test(
         }
       })
       await lite.route('**/api/pet', (r) => r.fulfill({ json: { pet: pet() } }))
+      await lite.route('**/api/pet/game', r => r.fulfill({ json: { pet: pet(), coins: 0 } }))
       await lite.goto(url)
       await lite.getByRole('button', { name: 'Começar a corrida' }).click()
       await lite.locator('.runner-canvas').waitFor({ state: 'visible' })

@@ -30,7 +30,7 @@ test('cozinha 3D: giro por toque, estação por nome e perda de contexto durante
     page.on('pageerror',e=>errors.push(e.message))
     page.on('request',r=>{if(r.method()==='POST' && r.url().endsWith('/acao')) actions.push(r.postDataJSON())})
     await page.goto(origin+'/jogos')
-    await page.locator('.jogos-tabs').getByRole('button',{name:'Cozinha',exact:true}).click()
+    await page.getByRole('link',{name:'Cozinha',exact:true}).click()
     await page.getByRole('button',{name:'Jogar sozinho'}).click()
     const stage=page.locator('.kitchen-viewport[data-ready]')
     await stage.waitFor({timeout:40000})

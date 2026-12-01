@@ -1,4 +1,6 @@
-import {useEffect,useRef} from 'react'
+import {useLayoutEffect,useRef} from 'react'
+import {createPetFrameLoop} from '../render/petFrameLoop.js'
+import {criarAnimacaoPet} from '../render/petAnimation.js'
 import {Painter} from '../render/pixel'
 import {drawPet} from '../render/PetCanvas'
 import {desenharCena,desenharFrente,periodoDe} from '../render/petCena'
@@ -8,10 +10,11 @@ import {bindBallAim} from './petStageBallAim'
 export default function PetStageFetch2D({pet,game,arrastando}) {
   const canvas=useRef(null), latest=useRef(null), repaint=useRef(null)
   latest.current={pet,arrastando}
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const element=canvas.current,painter=new Painter(element)
     const motion=window.matchMedia('(prefers-reduced-motion: reduce)')
-    let frame=0,last=0,width=0,height=0,half=1
+    const motor=criarAnimacaoPet()
+    let width=0,height=0,half=1
     function project(x,y,z) {
       const perspective=1/(1-z*0.095)
       return {x:width*(0.5+x*perspective/(2*half+0.95)),
@@ -24,12 +27,9 @@ export default function PetStageFetch2D({pet,game,arrastando}) {
       if(!Number.isFinite(z) || z< -4.5 || cy < box.top+box.height*.57) return null
       return {x:((cx-box.left)/box.width-.5)*(2*half+0.95)*(1-z*.095),z}
     }
-    function draw(t) {
-      frame=0
-      if(document.hidden){last=0;return}
+    function draw(now,deltaMs) {
       const reduced=motion.matches, data=latest.current.pet
-      const dt=last?Math.min(0.18,(t-last)/1000):1/60
-      last=t;game.step(dt,reduced)
+      game.step(deltaMs/1000,reduced)
       const phase=reduced?0:game.time*1000
       const style={t:phase,periodo:periodoDe(new Date().getHours()),triste:data.sick}
       desenharCena(painter,{...style,chao:height*0.6})
@@ -64,13 +64,14 @@ export default function PetStageFetch2D({pet,game,arrastando}) {
       ctx.translate(a.x,0);ctx.scale(facing,1);ctx.translate(-a.x,0)
       const scale=Math.min(width*0.60/80,height*0.42/60)*a.scale
       drawPet(painter,{...data,action:body.action,prop:null,
-        mirar:{dx:Math.tanh((ball.x-body.x)*facing),dy:-0.15}},phase,scale,{cx:a.x,chao:a.y})
+        mirar:{dx:Math.tanh((ball.x-body.x)*facing),dy:-0.15}},game.time*1000,scale,{cx:a.x,chao:a.y},motor)
       ctx.restore()
       if(ball.z>=body.z || game.carried) drawBall()
       desenharFrente(painter,style)
-      if(!game.paused && (game.phase!=='ready' || !reduced)) refresh()
+      if(!game.paused && (game.phase!=='ready' || !reduced)) return 0
     }
-    function refresh(){if(!frame) frame=requestAnimationFrame(draw)}
+    const loop=createPetFrameLoop(element,draw,30)
+    const refresh=loop.refresh
     function resize() {
       const density=Math.min(1,500/Math.max(element.clientWidth,element.clientHeight,1))
       width=Math.max(1,Math.round(element.clientWidth*density))
@@ -83,15 +84,14 @@ export default function PetStageFetch2D({pet,game,arrastando}) {
     repaint.current=refresh
     const unbind=bindBallAim(element,()=>latest.current.arrastando?null:game,floorAt,refresh)
     const observer=new ResizeObserver(resize);observer.observe(element)
-    function wake(){last=0;refresh()}
-    document.addEventListener('visibilitychange',wake);motion.addEventListener('change',wake)
+    motion.addEventListener('change',refresh)
     resize()
     return ()=>{
-      repaint.current=null;unbind();observer.disconnect();cancelAnimationFrame(frame)
-      document.removeEventListener('visibilitychange',wake);motion.removeEventListener('change',wake)
+      repaint.current=null;unbind();observer.disconnect();loop.dispose()
+      motion.removeEventListener('change',refresh)
     }
   },[game])
-  useEffect(()=>{repaint.current?.()})
+  useLayoutEffect(()=>{repaint.current?.()},[pet,game,game.phase,game.paused,game.returns])
   return <canvas className="pet-garden-gl pet-fetch-pixel" ref={canvas} role="img"
     aria-label={`${pet.name} brincando de buscar. Use Jogar perto ou Jogar longe para lançar a bola.`}/>
 }

@@ -23,10 +23,12 @@ test('minijogos locais no '+motor, async t => {
   async function abrir(t, energia = 100) {
     const page = await browser.newPage(motor==='webkit'?devices['iPhone 13']:devices['Pixel 7'])
     await page.addInitScript(() => {
+      window.comandos = []
+      window.casalSound = som => window.comandos.push(som)
       for (const key of ['AudioContext','webkitAudioContext']) Object.defineProperty(window,key,{value:undefined})
     })
     t.after(() => page.context().close())
-    page.setDefaultTimeout(3000)
+    page.setDefaultTimeout(8000)
     const envios = []
     const pet = { chosen: true, species: 'gato', name: 'Luna', stats: { energy: energia } }
     await page.route('**/*', route => {
@@ -88,6 +90,7 @@ test('minijogos locais no '+motor, async t => {
     await page.clock.fastForward(190000)
     await page.evaluate(() => {
       delete document.hidden
+      window.dispatchEvent(new Event('pageshow'))
       document.dispatchEvent(new Event('visibilitychange'))
     })
     assert.equal(await botao('Pegar bolinha').count(), 0)
@@ -97,8 +100,26 @@ test('minijogos locais no '+motor, async t => {
     await page.getByText(/7 Corações/).waitFor()
     assert.equal(envios.length, 1)
     assert.equal(envios[0].score, 12)
+    assert.deepEqual(await page.evaluate(() => window.comandos),
+      ['bolinha-inicio', ...Array(12).fill('bolinha-pegar'), 'bolinha-vitoria'])
     assert.equal(envios[0].duration_ms, 5200)
     assert.ok(envios[0].match_id)
+  })
+
+  await t.test('bolinha só anuncia erro ao perder vida, encerra uma vez e não toca durante a pausa', async t => {
+    const { page, clicar, envios } = await abrir(t)
+    await clicar('Bolinha')
+    await clicar('Começar aventura')
+    await clicar('Pausar bolinha')
+    await page.clock.fastForward(25000)
+    assert.deepEqual(await page.evaluate(() => window.comandos), ['bolinha-inicio'])
+    await clicar('Continuar bolinha')
+    await page.clock.runFor(4000)
+    await page.getByText(/7 Corações/).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.comandos), [
+      'bolinha-inicio', ...Array(3).fill('bolinha-escapou'), 'bolinha-fim'
+    ])
+    assert.equal(envios.length, 1)
   })
 
   await t.test('corrida respeita Espaço no botão focado e setas na pista', async t => {
@@ -110,7 +131,7 @@ test('minijogos locais no '+motor, async t => {
     await page.evaluate(() => { window.comandos = []; window.casalSound = som => window.comandos.push(som) })
     await pista.focus()
     await page.keyboard.press('ArrowUp')
-    assert.deepEqual(await page.evaluate(() => window.comandos), ['game'])
+    assert.deepEqual(await page.evaluate(() => window.comandos), ['corrida-pulo'])
     await clicar('Pausar corrida')
     await botao('Continuar corrida').focus()
     await page.keyboard.press('Space')
@@ -133,7 +154,7 @@ test('minijogos locais no '+motor, async t => {
     assert.deepEqual(await page.evaluate(() => window.comandos), [])
     await pista.dispatchEvent('pointerdown', toque)
     await pista.dispatchEvent('pointerup', toque)
-    assert.deepEqual(await page.evaluate(() => window.comandos), ['game'])
+    assert.deepEqual(await page.evaluate(() => window.comandos), ['corrida-pulo'])
   })
 
   await t.test('toque, arrastos e teclado atravessam a pista inclusive após pausa no salto', async t => {
@@ -161,7 +182,7 @@ test('minijogos locais no '+motor, async t => {
     await arrastar(60, 0)
     assert.deepEqual(await page.evaluate(() => window.comandos), [])
     await arrastar(0, -50)
-    assert.deepEqual(await page.evaluate(() => window.comandos), ['game'])
+    assert.deepEqual(await page.evaluate(() => window.comandos), ['corrida-pulo'])
     await page.clock.runFor(3184)
     await page.touchscreen.tap(x, y)
     await page.clock.runFor(128)
@@ -184,6 +205,11 @@ test('minijogos locais no '+motor, async t => {
     await pista.getByRole('img', { name: '3 de 3 vidas' }).waitFor()
     await page.clock.runFor(1000)
     await pista.getByRole('img', { name: '2 de 3 vidas' }).waitFor()
+    const sons = await page.evaluate(() => window.comandos)
+    assert.equal(sons.filter(s => s === 'corrida-petisco').length, 5)
+    assert.equal(sons.filter(s => s === 'corrida-impacto').length, 1)
+    assert.equal(sons.filter(s => s === 'corrida-pouso').length, 2)
+    assert.equal(sons.filter(s => s === 'corrida-abaixar').length, 2)
     assert.deepEqual(envios, [])
   })
 
@@ -197,6 +223,7 @@ test('minijogos locais no '+motor, async t => {
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
     await botao('Continuar corrida').waitFor()
     await page.clock.runFor(1500)
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
     await clicar('Bolinha')
     await page.clock.fastForward(190000)
     await clicar('Corrida')
@@ -205,6 +232,9 @@ test('minijogos locais no '+motor, async t => {
     await page.clock.runFor(14000)
     await page.getByText(/7 Corações/).waitFor()
     assert.equal(envios.length, 1)
+    const sons = await page.evaluate(() => window.comandos)
+    assert.equal(sons.filter(s => s === 'corrida-impacto').length, 3)
+    assert.equal(sons.at(-1), 'corrida-fim')
     assert.equal(envios[0].game, 'corrida')
     assert.ok(envios[0].duration_ms > 5000 && envios[0].duration_ms < 17500)
   })

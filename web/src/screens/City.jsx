@@ -1,5 +1,5 @@
-import {useEffect, useState} from 'react'
-import {Link, useNavigate} from 'react-router-dom'
+import {useCallback, useEffect, useRef, useState} from 'react'
+import {Link, useLocation, useNavigate} from 'react-router-dom'
 
 import {api} from '../api'
 import CityCanvas from '../render/CityCanvas'
@@ -8,15 +8,23 @@ import CityWalkPanel from '../components/CityWalkPanel'
 import Icon from '../components/Icon'
 import {useCityWalk} from './useCityWalk'
 
-const PLACE_ICON = {
-  casa: 'sofa', fliperama: 'game', petshop: 'paw',
-  mercado: 'bag', praca: 'camera', missoes: 'check',
-}
-
 export default function City() {
   const [avatars,setAvatars]=useState({mine:null,partner:null,partnerName:''})
-  const [Scene,setScene]=useState(null),[flat,setFlat]=useState(false)
+  const location=useLocation()
   const navigate=useNavigate()
+  const [Scene,setScene]=useState(null)
+  const flat=location.state?.flat === true
+  const selected=CITY_PLACES.find(place=>place.code===location.state?.place)
+  const action=useRef(null)
+  const updateMap=useCallback((place,flat)=>{
+    const {pathname,search,hash,state}=location
+    navigate({pathname,search,hash},{replace:true,state:{...state,place:place?.code,flat}})
+  },[location,navigate])
+  function selectPlace(place){
+    if(place===selected)action.current?.focus()
+    else updateMap(place,flat)
+  }
+  useEffect(()=>{if(selected)action.current?.focus()},[selected])
   const walk=useCityWalk()
   useEffect(()=>{
     let alive=true
@@ -30,28 +38,31 @@ export default function City() {
     let alive=true
     import('../world/CityWorldView.jsx').then(module=>{
       if(alive)setScene(()=>module.default)
-    }).catch(()=>{if(alive)setFlat(true)})
+    }).catch(()=>{if(alive)updateMap(selected,true)})
     return ()=>{alive=false}
-  },[flat,Scene])
+  },[flat,Scene,selected,updateMap])
   const props={avatar:avatars.mine,partnerAvatar:avatars.partner,partnerName:avatars.partnerName,
-    pet:walk.data?.pet,walk:walk.active,onPlanStop:walk.go,onEnter:place=>navigate(place.route)}
-  return <>
-    <h1 className="screen-title">Cidade do casal</h1>
-    <p className="muted small city-help">{walk.active
-      ? 'Escolha a próxima parada do passeio no mapa ou na lista abaixo.'
-      : 'Toque na calçada para caminhar ou em um prédio para ir até a porta e entrar.'}</p>
-    {flat ? <>
-      <CityCanvas {...props}/>
-      <div className="lot-render-choice"><button type="button" onClick={()=>setFlat(false)}>Abrir bairro em 3D</button></div>
-    </> : Scene ? <Scene {...props} onFallback={()=>setFlat(true)}/>
+    selectedCode:!walk.active && selected?.code,pet:walk.data?.pet,walk:walk.active,onPlanStop:walk.go,onSelectPlace:selectPlace}
+  return <section className="city-guide">
+    <header className="city-guide-heading">
+      <h1 className="screen-title">Cidade do casal</h1>
+      <button type="button" className="city-format" onClick={()=>updateMap(selected,!flat)}>
+        {flat?'Ver em 3D':'Ver em 2D'}
+      </button>
+    </header>
+    <p className="city-guide-help">{walk.active
+      ? 'Escolha no mapa a próxima parada do passeio.'
+      : 'Escolha um prédio para ver compras e serviços. Toque na rua para caminhar.'}
+      {!flat && ' Arraste para girar o bairro.'}</p>
+    {flat ? <CityCanvas {...props}/> : Scene ? <Scene {...props} onFallback={()=>updateMap(selected,true)}/>
       : <div className="lot-loading" role="status">Preparando o bairro em 3D…</div>}
+    {selected && !walk.active && <section className="city-address" aria-labelledby="city-address-name">
+      <span className="city-address-icon"><Icon name={selected.icon} size={24}/></span>
+      <div><h2 id="city-address-name">{selected.name}</h2><p>{selected.hint}</p></div>
+      <div className="city-address-actions">{selected.actions.map(({label,to},index)=>
+        <Link key={to} to={to} ref={index===0?action:null}
+          state={{place:selected.code,flat}}>{label}</Link>)}</div>
+    </section>}
     <CityWalkPanel walk={walk}/>
-    {!walk.active && <nav className="city-places" aria-label="Lugares da cidade">
-      {CITY_PLACES.map(place=><Link key={place.code} to={place.route} className="city-place-card">
-        <span className="city-place-icon"><Icon name={PLACE_ICON[place.code]} size={20}/></span>
-        <span className="grow"><strong>{place.name}</strong><small>{place.hint}</small></span>
-        <span aria-hidden="true">›</span>
-      </Link>)}
-    </nav>}
-  </>
+  </section>
 }

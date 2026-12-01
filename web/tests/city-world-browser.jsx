@@ -42,11 +42,14 @@ else{
   engine=createCityScene(canvas,error=>failures.push(error.message))
 }
 if(integrated){
-  const [{default:City},{MemoryRouter},{useStore},{setToken}]=await Promise.all([
-    import('../src/screens/City.jsx'),import('react-router-dom'),import('../src/store.js'),import('../src/api.js')
+  const [{default:City},{BrowserRouter,Routes,Route},{useStore},{setToken},{default:Shop}]=await Promise.all([
+    import('../src/screens/City.jsx'),import('react-router-dom'),import('../src/store.js'),import('../src/api.js'),import('../src/screens/Shop.jsx'),import('../src/styles.css')
   ])
   setToken('fixture-local-city');useStore.getState().connect()
-  reactRoot.render(<MemoryRouter><City/></MemoryRouter>)
+  window.history.replaceState(null,'','/cidade')
+  reactRoot.render(<BrowserRouter><Routes>
+    <Route path="/cidade" element={<City/>}/><Route path="/loja" element={<Shop/>}/>
+  </Routes></BrowserRouter>)
 }else refresh()
 window.cityTest={
   entered,planned,failures,meshIdentity,position,

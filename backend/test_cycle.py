@@ -308,8 +308,9 @@ def _rotas(check, section, Session, client):
         cal_resumo = ele.get("/api/cycle/calendar?start=2026-06-01&end=2026-06-30").json()
         com_log = [d for d in cal_resumo["days"] if d["has_log"] or d["flow"]]
         check("no resumo o calendário não vaza fluxo nem sintoma", com_log == [], str(com_log))
-        marcados = [d for d in cal_resumo["days"] if "menstruacao" in d["marks"]]
-        check("mas ele ainda vê os dias de menstruação", len(marcados) > 0, str(len(marcados)))
+        marks = {mark for day in cal_resumo["days"] for mark in day["marks"]}
+        check("resumo oculta início e menstruação registrados", marks.isdisjoint({"inicio", "menstruacao"}))
+        check("resumo mantém as estimativas do calendário", {"fertil", "ovulacao"} <= marks)
 
         # --- privacidade: completo
         ela.put("/api/cycle/privacy", json={"share": "completo"})
@@ -339,6 +340,27 @@ def _rotas(check, section, Session, client):
         ela.put("/api/cycle/privacy", json={"share": "resumo"})
         invalida = ela.put("/api/cycle/privacy", json={"share": "talvez"})
         check("opção de privacidade inválida é recusada", invalida.status_code == 400)
+
+        # Ping fornece um fim observável à fila, inclusive se um evento não chegar.
+        def cycle_frames(socket):
+            socket.send_text("ping")
+            frames = []
+            while True:
+                message = socket.receive_json()
+                if message["event"] == "pong":
+                    return frames
+                if message["event"] == "cycle":
+                    frames.append(message["data"])
+
+        with client.websocket_connect(f"/ws?token={ele.token}") as par, client.websocket_connect(f"/ws?token={ela.token}") as dona:
+            for share in ("nada", "completo", "resumo"):
+                ela.put("/api/cycle/privacy", json={"share": share}).raise_for_status()
+                expected = [{"reason": "privacy", "share": share}]
+                check(f"evento {share} chega à dona só com reason/share", cycle_frames(dona) == expected)
+                check(f"evento {share} chega ao parceiro só com reason/share", cycle_frames(par) == expected)
+            ela.put("/api/cycle/day/2026-06-10", json={"energy": 2}).raise_for_status()
+            check("a dona recebe a atualização do diário", cycle_frames(dona) == [{"reason": "day"}])
+            check("o resumo não recebe o evento de diário do outro perfil", cycle_frames(par) == [])
 
         # --- calendário
         cal = ela.get("/api/cycle/calendar?start=2026-06-01&end=2026-06-30").json()

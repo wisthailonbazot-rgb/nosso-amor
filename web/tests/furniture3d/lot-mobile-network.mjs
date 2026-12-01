@@ -71,6 +71,11 @@ try{
     page.on('pageerror',err=>console.error(err.message))
     await page.goto('/casa',{waitUntil:'domcontentloaded',timeout:120000})
     const measureRoom=Boolean(process.env.LOT_BENCH_ROOM)
+    if(measureRoom || switching){
+      const rooms=page.locator('.house-room-tools summary')
+      await page.locator('.construction-house').waitFor()
+      if(await rooms.count())await rooms.click()
+    }
     if(measureRoom){
       await page.locator('.world-drawing canvas[data-ready]').waitFor()
       await page.waitForTimeout(500)

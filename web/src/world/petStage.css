@@ -164,3 +164,12 @@
 @media (prefers-reduced-motion: reduce) {
   .pet-tela.pet-garden-screen .pet-stage { transition: none; }
 }
+.pet-tela.pet-garden-screen .pet-arena[data-care-open="false"] { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.pet-tela.pet-garden-screen .pet-lateral[hidden], .pet-tela.pet-garden-screen #garden-care[hidden] { display:none; }
+.pet-tela.pet-garden-screen .garden-care-trigger {
+  position:absolute; right:12px; bottom:12px; z-index:3; max-width:65%; min-height:44px;
+  border:1px solid #b1b99b; border-radius:24px; padding:7px 12px;
+  font:800 13px/1.15 Nunito,sans-serif; color:#283c2e; background:#fffaf0; box-shadow:0 2px 7px #26382540;
+}
+@media (max-width:700px) { .pet-tela.pet-garden-screen .garden-care-trigger { bottom:48px; } }
+

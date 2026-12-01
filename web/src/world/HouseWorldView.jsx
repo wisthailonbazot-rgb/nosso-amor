@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildHousePlan } from '../render/housePlan'
 import { createLotWorld } from './lotWorld'
 import { LIGHT_PERIODS, localLightPeriod } from './lotLighting'
+import {consumeMapTap} from '../lib/mapTap.js'
+import HouseMapPins, {activatePin, drawMapPins} from '../components/HouseMapPins'
+import {isLotStreet, lotPlaces} from './lotInteractions'
 import './worldView.css'
 
 const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2})
@@ -18,7 +21,16 @@ export default function HouseWorldView(props) {
   const [period,setPeriod]=useState(localLightPeriod)
   const [models,setModels]=useState(null)
   const plan=useMemo(()=>buildHousePlan(rooms,doors),[rooms,doors])
-  latest.current={...props,plan,pets:props.pets || [],onModelStatus:setModels}
+  const hasPets=!!props.pets?.some(p=>p.species)
+  const places=useMemo(()=>lotPlaces(plan,hasPets),[plan,hasPets])
+  const pins=useRef(new Map())
+  const usePins=!!props.onVisit && !editing
+  const activate=key=>activatePin(key,props,places)
+  function onMapPins(project,pets) {
+    const host=mount.current,rect=host.getBoundingClientRect()
+    drawMapPins(pins,plan,places,pets,project,rect,rect,host.closest('.house-map-stage'))
+  }
+  latest.current={...props,plan,onMapPins:usePins ? onMapPins : null,pets:props.pets || [],onModelStatus:setModels}
 
   useLayoutEffect(()=>{
     const host=mount.current
@@ -61,6 +73,10 @@ export default function HouseWorldView(props) {
     return ()=>{document.body.style.overflow=before;window.removeEventListener('keydown',handle)}
   },[expanded])
 
+  useLayoutEffect(()=>{
+    if(props.routineFocus)expand(false)
+  },[props.routineFocus])
+
   function screen(e){
     const rect=mount.current.getBoundingClientRect()
     return {x:e.clientX-rect.left,y:e.clientY-rect.top}
@@ -83,13 +99,15 @@ export default function HouseWorldView(props) {
       return
     }
     const tile=engine.floorAt(point.x,point.y)
-    const hit=drawing ? null : engine.hitAt(point.x,point.y)
+    const pin = usePins && e.target.closest('[data-lot-target]')?.dataset.lotTarget
+    const ground = engine.floorPoint(point.x,point.y)
+    const hit=pin ? {kind:'pin',key:pin} : drawing ? null : engine.hitAt(point.x,point.y)
     const pick=hit?.kind==='item' ? hit.tile : tile
     const moveItem=editing && !drawing && pick?.roomCode===activeRoom.code &&
       (hit?.kind==='item' || activeRoom.items?.some(i=>pick.col>=i.col && pick.col<i.col+i.w && pick.row>=i.row && pick.row<i.row+i.d))
     const paint=editing && drawing && tile?.roomCode===activeRoom.code
     gesture.current={kind:paint?'paint':moveItem?'item':'tap',id:e.pointerId,
-      origin:point,last:point,ground:engine.floorPoint(point.x,point.y),tile:pick,hit,moved:false,strokeName}
+      origin:point,last:point,ground,tile:pick,hit,moved:false,strokeName}
     if(paint)props[strokeName]?.(tile,'start')
     if(moveItem)props.onPickTile?.(pick,e)
   }
@@ -135,14 +153,17 @@ export default function HouseWorldView(props) {
     if(g.id!==e.pointerId)return
     g.last=screen(e)
     endStroke(cancel,e)
-    if(!cancel && !g.moved && g.kind==='tap'){
+    if(!cancel && !g.moved && g.kind==='tap' && gap(g.origin,g.last)<=5){
+      if(!editing && (g.hit || g.tile || (g.ground && isLotStreet(plan,g.ground.x,g.ground.z))))consumeMapTap(e)
       const hit=g.hit
-      if(!editing && hit?.kind==='pet')props.onTapPet?.(hit.pet)
+      if(usePins && hit?.kind==='pin')activate(hit.key)
+      else if(!editing && hit?.kind==='pet')props.onTapPet?.(hit.pet)
       else if(!editing && hit?.kind==='item' && props.onTapItem)props.onTapItem(hit.room,hit.item,e)
       else if(!editing && hit?.kind==='mess' && props.onCleanMess){
         engine.pulse(hit.room.x+hit.mess.col+.5,hit.room.y+hit.mess.row+.5,0)
         props.onCleanMess(hit.mess)
-      } else if(g.tile)props.onPickTile?.(g.tile,e)
+      } else if(usePins && !hit && g.ground && isLotStreet(plan,g.ground.x,g.ground.z))props.onVisit('/cidade')
+      else if(g.tile)props.onPickTile?.(g.tile,e)
     }
     gesture.current=null
   }
@@ -164,9 +185,12 @@ export default function HouseWorldView(props) {
         <span aria-hidden="true">{period==='noite'?'☾':'☀'}</span> {LIGHT_PERIODS[period].label}
       </button>
     </div>
+    <div className="house-map-stage">
     <div className="world-viewport">
       <div ref={mount} className="world-drawing" onPointerDown={down} onPointerMove={move}
-        onPointerUp={e=>up(e)} onPointerCancel={e=>up(e,true)} onLostPointerCapture={e=>{if(fingers.current.has(e.pointerId))up(e,true)}}/>
+        onPointerUp={e=>up(e)} onPointerCancel={e=>up(e,true)} onLostPointerCapture={e=>{if(fingers.current.has(e.pointerId))up(e,true)}}>
+        {usePins && <HouseMapPins pins={pins} places={places} pets={props.pets || []} onActivate={activate}/>}
+      </div>
       <div className="world-lens" role="group" aria-label="Controles da câmera">
         <button type="button" aria-label="Girar vista à esquerda" title="Girar vista à esquerda" onClick={()=>world.current?.rotate(-1)}>↶</button>
         <button type="button" aria-label="Girar vista à direita" title="Girar vista à direita" onClick={()=>world.current?.rotate(1)}>↷</button>
@@ -174,6 +198,8 @@ export default function HouseWorldView(props) {
         <button type="button" aria-label="Afastar casa" onClick={()=>world.current?.zoom(1/1.35)}>−</button>
         <button type="button" aria-label="Aproximar casa" onClick={()=>world.current?.zoom(1.35)}>+</button>
       </div>
+    </div>
+    {props.sceneActions}
     </div>
     <div className="world-options">
       <button type="button" aria-pressed={fullWalls} onClick={()=>{world.current?.walls(!fullWalls);setWalls(!fullWalls)}}>{fullWalls?'Paredes altas':'Paredes em corte'}</button>

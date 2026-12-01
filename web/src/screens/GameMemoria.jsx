@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useSomJogo } from '../useSomJogo'
 import { api } from '../api'
 import Icon from '../components/Icon'
 import { useStore } from '../store'
@@ -43,6 +44,9 @@ function Carta({ carta, virada, casada, aoTocar, indice }) {
 }
 
 export default function GameMemoria({ telaCheia }) {
+  const som = useSomJogo('memoria')
+  const timer = useRef(null)
+  useEffect(() => () => clearTimeout(timer.current), [])
   const user = useStore((s) => s.user)
   const partner = useStore((s) => s.partner)
   const [dados, setDados] = useState(null)
@@ -74,7 +78,7 @@ export default function GameMemoria({ telaCheia }) {
     if (resolvendo.current || fim) return
     if (casadas.includes(i) || viradas.includes(i)) return
     if (!comecou) { setComecou(Date.now()); setAgora(Date.now()) }
-    window.casalSound?.('nav')
+    som('virar')
 
     const abertas = [...viradas, i]
     setViradas(abertas)
@@ -85,11 +89,12 @@ export default function GameMemoria({ telaCheia }) {
     if (dados.cartas[a] === dados.cartas[b]) {
       setCasadas((v) => [...v, a, b])
       setViradas([])
-      window.casalSound?.('success')
+      som(casadas.length + 2 === dados.cartas.length ? 'vitoria' : 'par')
       return
     }
     resolvendo.current = true
-    setTimeout(() => {
+    som('erro')
+    timer.current = setTimeout(() => {
       setViradas([])
       resolvendo.current = false
     }, OLHADA_MS)
@@ -105,7 +110,6 @@ export default function GameMemoria({ telaCheia }) {
       .post('/api/games/memoria/fim', { tentativas, duration_ms: duracao })
       .then((r) => {
         setFim({ ...r, duracao })
-        window.casalSound?.('success')
       })
       .catch((e) => setErro(e.message))
   }, [casadas, dados, tentativas, comecou, fim])

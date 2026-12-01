@@ -13,6 +13,11 @@ function accessible(plan, cell) {
   return plan.cells.has(key) && !plan.occupied.has(key)
 }
 
+function crossingCell(walk) {
+  const offset=Math.abs(walk.x-walk.cell[0]-.5)+Math.abs(walk.z-walk.cell[1]-.5)
+  return offset>.0001 ? walk.route[0] : null
+}
+
 function approach(plan, from, candidates, avoid) {
   // Prefer the closest accessible side of a piece. If a wall blocks the
   // nearest approach, try another side before abandoning the destination.
@@ -37,6 +42,7 @@ function routineTarget(plan,walk,routine) {
   const room=plan.byCode.get(routine.room_code)
   if (!room) return null
   const placed=room.items?.find(item => item.col===routine.col && item.row===routine.row)
+  if (routine.item_code && placed?.code!==routine.item_code) return null
   const home=freeCell(plan,room.code)
   const cell=Number.isInteger(routine.col) && Number.isInteger(routine.row)
     ? [room.x+routine.col,room.y+routine.row] : home
@@ -69,7 +75,7 @@ export function createResident(plan,pet,now=0,avoid) {
   if (!cell) return null
   return {cell,x:cell[0]+.5,z:cell[1]+.5,yaw:Math.PI*.23,route:[],arrival:null,
     sourceRoom:pet.room_code,seed:seedFor(pet),waitUntil:now+.65,trips:0,
-    routineId:null,footDistance:0,action:'parado',travelled:0,restBlend:0,restSpot:null,
+    routineId:null,unreachablePlan:null,footDistance:0,action:'parado',travelled:0,restBlend:0,restSpot:null,
     nextGreeting:now+3+(pet.id%6),retryAt:0}
 }
 
@@ -123,28 +129,34 @@ export function advanceResident(plan,pet,walk,{now,dt,editing=false,routine=null
     if (!next) return false
     Object.assign(walk,next)
   }
+  const routineId=routine && String(routine.id ?? routine.started_at)
+  if (routineId!==walk.routineId) {
+    const crossing=crossingCell(walk)
+    walk.routineId=routineId
+    walk.unreachablePlan=null
+    walk.arrival=null
+    walk.route=crossing ? [crossing] : []
+    walk.waitUntil=now+.3
+  }
   if(walk.sourceRoom!==pet.room_code){
+    const crossing=crossingCell(walk)
     const destination=freeCell(plan,pet.room_code,avoid)
-    const route=destination && findPath(plan,walk.cell,destination)
+    const route=destination && findPath(plan,crossing || walk.cell,destination)
     if(route?.length && !routine){
-      walk.route=route.slice(1);walk.arrival=null;walk.waitUntil=now+2
+      walk.route=crossing ? route : route.slice(1)
+      walk.arrival=null;walk.waitUntil=now+2
     } else if(!route?.length){
       const next=createResident(plan,pet,now,avoid)
       if(!next)return false
       Object.assign(walk,next)
+      walk.routineId=routineId
     }
     walk.sourceRoom=pet.room_code
   }
-  const routineId=routine && String(routine.id ?? routine.started_at)
-  if (routineId!==walk.routineId) {
-    walk.routineId=routineId
-    walk.arrival=null
-    walk.route=[]
-    walk.waitUntil=now+.3
-    if (routine) {
-      const target=routineTarget(plan,walk,routine)
-      if (target) { walk.route=target.route;walk.arrival=target }
-    }
+  if (routine && !walk.arrival && !walk.route.length && walk.unreachablePlan!==plan) {
+    const target=routineTarget(plan,walk,routine)
+    if (target) { walk.route=target.route;walk.arrival=target }
+    else walk.unreachablePlan=plan
   }
   if (walk.route.length && !canStep(plan,walk.cell,walk.route[0])) {
     walk.route=[]
@@ -191,6 +203,18 @@ export function advanceResident(plan,pet,walk,{now,dt,editing=false,routine=null
       const alternate=findPath(plan,walk.cell,walk.route.at(-1),avoid)
       if(alternate.length>1)walk.route=alternate.slice(1)
       else if(!routine){walk.route=[];walk.arrival=null;walk.waitUntil=now+.35+random(walk)*.65}
+      else if(neighbors){
+        // Neither resident can release its cell by moving straight ahead.
+        // Leave the approach free, then plan the rest of the routine from the side.
+        const facing=[...neighbors.values()].find(other=>other!==walk && other.route.length &&
+          distance(other.cell,waypoint)===0 && distance(other.route[0],walk.cell)===0)
+        if(facing){
+          const [x,z]=walk.cell
+          const side=[[x+1,z],[x-1,z],[x,z+1],[x,z-1]].find(cell=>
+            !avoid.has(cellKey(...cell)) && canStep(plan,walk.cell,cell))
+          if(side){walk.route=[side];walk.arrival=null}
+        }
+      }
       walk.retryAt=now+.65+random(walk)*.65
     }
     return true

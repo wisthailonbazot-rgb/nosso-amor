@@ -200,6 +200,7 @@ test('pisos e divisórias em 3D e 2D, acesso, conflitos entre perfis e limpeza',
       await a.request('POST', cleanPath)
       await route.continue()
     })
+    await b.page.getByText('Cômodos · Sala',{exact:true}).click()
     await b.page.getByRole('button',{name:/Limpar sujeira/}).click()
     await b.page.getByText('Essa sujeira já foi limpa.').waitFor()
     assert.deepEqual((await a.room()).mess, [])

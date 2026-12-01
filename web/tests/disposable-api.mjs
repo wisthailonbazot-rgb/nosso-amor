@@ -9,7 +9,7 @@ export const backend = fileURLToPath(new URL('../../backend/',import.meta.url))
 export const python = process.env.HOUSE_TEST_PYTHON || path.join(backend,'.venv',
   process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 
-export async function startApi(directory) {
+export async function startApi(directory, {cycleOwner} = {}) {
   const socket = createServer()
   socket.listen(0,'127.0.0.1')
   await once(socket,'listening')
@@ -21,6 +21,7 @@ export async function startApi(directory) {
     USER_A_SLUG:'ele', USER_A_NAME:'Ele', USER_A_PASSWORD:'teste-ele',
     USER_B_SLUG:'ela', USER_B_NAME:'Ela', USER_B_PASSWORD:'teste-ela',
     JWT_SECRET:'teste-descartavel', VAPID_PUBLIC_KEY:'', VAPID_PRIVATE_KEY:''}
+  if (cycleOwner !== undefined) env.CYCLE_OWNER_SLUG = cycleOwner
   const child = spawn(python,['-m','uvicorn','app.main:app','--port',String(port),'--log-level','error'],
     {cwd:backend,env,windowsHide:true,stdio:['ignore','ignore','inherit']})
   async function close() {

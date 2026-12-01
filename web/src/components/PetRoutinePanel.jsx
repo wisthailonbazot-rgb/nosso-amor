@@ -19,25 +19,6 @@ function targetKey(t) {
   return `${t.item_code || 'floor'}/${t.col}/${t.row}`
 }
 
-function RoutineClock({ run, serverClock, busy, onFinish, onCancel }) {
-  const [tick, setTick] = useState(() => performance.now())
-  useEffect(() => {
-    const timer = setInterval(() => setTick(performance.now()), 250)
-    return () => clearInterval(timer)
-  }, [])
-  const now = serverClock.time + Math.max(0, tick - serverClock.received)
-  const end = Date.parse(run.ends_at)
-  const duration = end - Date.parse(run.started_at)
-  const seconds = Math.max(0, Math.ceil((end - now) / 1000))
-  return <div className="pr-clock">
-    <progress aria-label="Tempo da atividade" value={Math.min(duration, Math.max(0, duration - end + now))} max={duration}/>
-    <button type="button" className="pr-primary" disabled={busy || seconds > 0} onClick={onFinish}>
-      {seconds > 0 ? `Em andamento · ${seconds} s` : 'Concluir atividade'}
-    </button>
-    <button type="button" className="pr-cancel" disabled={busy} onClick={onCancel}>Encerrar sem bônus</button>
-  </div>
-}
-
 function Bond({ progress, name }) {
   const { achieved, distinct, goal, bond } = progress
   return <div className={'pr-bond' + (achieved ? ' pr-achieved' : '')}>
@@ -86,7 +67,6 @@ function Panel({roomCode,onActivity,focusItem}) {
         setPetId(null)
         return
       }
-      data.serverClock = { time: Date.parse(data.server_now), received: performance.now() }
       setState(data)
       setReadError('')
       for (const run of data.active) report(run)
@@ -200,12 +180,14 @@ function Panel({roomCode,onActivity,focusItem}) {
           <div className="pr-mini" aria-hidden="true"><ItemPreview item={preview} scale={1}/></div>
           <div><h4>{option.title}</h4>
             {current ? <p>Com {pet.name} · {current.room_code === room.code ? room.name : current.room_code}</p> :
-              <p>{target?.name} · {option.duration} s</p>}
+              <p>{target?.name}</p>}
             <small>{effects(option.effect)}{(current?.companion || (!current && target?.companion)) && ' · +2 alegria pelo cantinho'}</small>
           </div>
         </div>
-        {current ? <RoutineClock key={current.id} run={current} serverClock={state.serverClock} busy={busy}
-          onFinish={() => send('/' + current.id + '/complete')} onCancel={() => send('/' + current.id + '/cancel')}/> : <>
+        {current ? <div className="pr-clock">
+          <button type="button" className="pr-primary" disabled={busy} onClick={() => send('/' + current.id + '/complete')}>Concluir atividade</button>
+          <button type="button" className="pr-cancel" disabled={busy} onClick={() => send('/' + current.id + '/cancel')}>Encerrar sem bônus</button>
+        </div> : <>
           {option.targets.length > 1 && <label className="pr-place">Escolha o móvel
             <select value={targetKey(target)} onChange={e => setPlace(e.target.value)}>
               {option.targets.map(t => <option key={targetKey(t)} value={targetKey(t)}>{t.name} · coluna {t.col + 1}, linha {t.row + 1}</option>)}

@@ -148,12 +148,25 @@ test('Sons de pets no ' + motor, async t => {
         server_now:new Date().toISOString(), room:rooms[0], pets:[pet], pet_id:pet.id,
         options:[], active:[], current:null, latest:null, progress:{achieved:false,distinct:0,goal:3,bond:0},
       }})
+      if (path === '/api/pet/items') return route.fulfill({json:{items:[]}})
       if (path === '/api/pet/cuddle') return route.fulfill({ json: { pet } })
       return route.fulfill({ status: 404 })
     })
     await page.goto('http://127.0.0.1/', { waitUntil: 'domcontentloaded', timeout: 30000 })
     await page.locator('.pet-canvas').waitFor()
     return page
+  }
+
+  async function acariciarNaCasa(page) {
+    await page.locator('[data-lot-target="pet-'+pet.id+'"]').tap({timeout:15000})
+    const cuidados=page.getByRole('group',{name:'Cuidados de '+pet.name})
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/pet/cuddle'),
+      cuidados.getByRole('button',{name:'Fazer carinho'}).tap(),
+    ])
+    assert.equal(response.status(),200)
+    assert.equal(new URL(response.url()).searchParams.get('pet_id'),String(pet.id))
+    await page.getByText(pet.name+' recebeu carinho.',{exact:true}).waitFor()
   }
 
   const probe = await pagina()
@@ -168,8 +181,7 @@ test('Sons de pets no ' + motor, async t => {
     })
     await page.locator('.pet-canvas').tap()
     await page.evaluate(() => qa.casa())
-    await page.getByRole('button', { name: 'Fazer carinho' }).tap({ timeout: 15000 })
-    await page.getByText('Pet de teste adorou o carinho.').waitFor()
+    await acariciarNaCasa(page)
     assert.deepEqual(carinhos, [String(pet.id)])
     assert.equal(await page.evaluate(() => qa.estado()), undefined)
     await page.context().close()
@@ -197,7 +209,7 @@ test('Sons de pets no ' + motor, async t => {
     assert.equal(mudo.peak, 0)
     assert.equal(await page.evaluate(() => qa.fontes().length), 1)
     await page.evaluate(() => { qa.definirMudo(false); qa.limpar(); qa.casa() })
-    await page.getByRole('button', { name: 'Fazer carinho' }).tap()
+    await acariciarNaCasa(page)
     await page.waitForFunction(() => qa.fontes().includes('/sons/gato-miado.ogg'))
     await page.locator('.world-drawing canvas, .lot-canvas').first().scrollIntoViewIfNeeded()
     await page.waitForFunction(() => qa.fontes().some(path => path.includes('/passo-')), null, { timeout: 15000 })

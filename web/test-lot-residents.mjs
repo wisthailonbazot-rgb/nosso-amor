@@ -74,3 +74,62 @@ test('o chamado de outro cômodo percorre a porta e rotinas simultâneas usam se
  assert.equal(walks.get(2).action,'carinho')
  assert.deepEqual(walks.get(2).cell,[4,1])
 })
+
+test('a rotina retoma quando a aproximação volta a ficar livre após sincronizar a casa',()=>{
+  const blocked=buildHousePlan(plan.rooms.map(r=>({...r,mess:r.code==='quarto'?[{col:1,row:2}]:[]})),plan.doors)
+  const pet=family[0], walk=createResident(blocked,pet)
+  const routine={id:'espera',room_code:'quarto',col:2,row:2,approach_col:1,approach_row:2,action:'rest'}
+  const sounds=[]
+  for(let tick=0;tick<600;tick++){
+    advanceResident(tick<60?blocked:plan,pet,walk,{now:tick/30,dt:1/30,routine,onFoley:(_,sound)=>sounds.push(sound)})
+    if(tick===59)assert.equal(walk.travelled,0)
+  }
+  assert.deepEqual(walk.cell,[8,2])
+  assert.equal(walk.action,'dormir')
+  assert.deepEqual(sounds,['deitar'])
+})
+
+test('ao cancelar uma rotina no meio do passo o pet termina de cruzar a célula',()=>{
+  const pet=family[0], walk=createResident(plan,pet)
+  const routine={id:'cancelar',room_code:'quarto',col:2,row:2,approach_col:1,approach_row:2,action:'rest'}
+  advanceResident(plan,pet,walk,{now:0,dt:.1,routine})
+  const destination=walk.route[0]
+  assert.ok(walk.travelled>0 && walk.travelled<1)
+  for(let tick=1;tick<=30;tick++)advanceResident(plan,pet,walk,{now:tick/30,dt:1/30})
+  assert.deepEqual(walk.cell,destination)
+  assert.equal(walk.x,destination[0]+.5)
+  assert.equal(walk.z,destination[1]+.5)
+  assert.equal(walk.restBlend,0)
+})
+
+test('duas rotinas trocam células de aproximação sem cruzar os moradores',()=>{
+  const open=buildHousePlan([room('sala',0,0,5,5)])
+  const traffic=createResidentTraffic(),pets=family.slice(0,2)
+  const walks=traffic.update(open,pets,{now:0,dt:0})
+  const routines=pets.map((pet,index)=>{
+    const [col,row]=walks.get(pets[1-index].id).cell
+    return {id:'troca-'+pet.id,status:'active',pet_id:pet.id,action:'company',room_code:'sala',col,row}
+  })
+  for(let tick=1;tick<=300;tick++){
+    traffic.update(open,pets,{now:tick/30,dt:1/30,routines})
+    const [a,b]=walks.values()
+    assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>.6)
+  }
+  for(const run of routines){
+    assert.deepEqual(walks.get(run.pet_id).cell,[run.col,run.row])
+    assert.equal(walks.get(run.pet_id).action,'carinho')
+  }
+})
+
+test('receber o chamado e o fim da rotina juntos mantém o trajeto até o novo cômodo',()=>{
+  const pet=family[0], walk=createResident(plan,pet)
+  const routine={id:'sala',action:'company',room_code:'sala',col:4,row:2}
+  advanceResident(plan,pet,walk,{now:0,dt:.1,routine})
+  const called={...pet,room_code:'quarto'}
+  advanceResident(plan,called,walk,{now:.1,dt:1/30})
+  assert.ok(walk.route.length)
+  for(let tick=1;walk.route.length && tick<600;tick++){
+    advanceResident(plan,called,walk,{now:.1+tick/30,dt:1/30})
+  }
+  assert.equal(plan.cells.get(cellKey(...walk.cell)),'quarto')
+})

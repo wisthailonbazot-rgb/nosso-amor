@@ -16,8 +16,11 @@ export default function PetStage3D(props) {
   useLayoutEffect(() => {
     latest.current = {...props,closeCamera:close && !props.playGame}
     if(close && props.playGame) setClose(false)
-    engine.current?.refresh()
-  },[props,close])
+  })
+  const game=props.playGame
+  useLayoutEffect(() => {
+    if(mode==='webgl') engine.current?.refresh()
+  },[mode,props.pet,game,game?.phase,game?.paused,game?.returns,close])
 
   useEffect(() => {
     const element = canvas.current

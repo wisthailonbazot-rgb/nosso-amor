@@ -11,6 +11,7 @@ import { createLotLighting, localLightPeriod } from './lotLighting.js'
 import { createLotMarkers } from './lotMarkers.js'
 import { createFixtureEffects } from './lotFixtureEffects.js'
 import {createResidentTraffic} from './lotTraffic.js'
+import {createLotCadence} from './lotCadence.js'
 import {createSceneFoley} from './sceneFoley.js'
 import {placeScenePet,usesPawTravel} from './petSceneTravel.js'
 
@@ -69,12 +70,16 @@ export function createLotWorld(canvas,{onFailure}) {
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
   let state=null,structure=null,geometryKey='',tilesKey='',partitionsKey='',lastRoom='',quarter=0,walls=false
   let visible=true,dead=false,following=false,overview=false
-  let raf=0,lastFrame=0,nextPaint=0,clock=0,pixelRatio=1.75,size=[1,1]
-  let frameWindow=0,slowFrames=0,lastShadow=-1,refreshShadow=true
+  const cadence=createLotCadence(window.devicePixelRatio || 1)
+  let raf=0,lastFrame=0,clock=0,size=[0,0]
+  let lastShadow=-1,refreshShadow=true
 
   function resize(w,h) {
+    const resized=w!==size[0] || h!==size[1]
+    const ratio=Math.min(window.devicePixelRatio || 1,cadence.ratio)
+    if(ratio!==renderer.getPixelRatio())renderer.setPixelRatio(ratio)
+    if(!resized)return
     size=[w,h]
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,pixelRatio))
     renderer.setSize(Math.max(1,w),Math.max(1,h),false)
     view.resize(w,h)
   }
@@ -132,6 +137,7 @@ export function createLotWorld(canvas,{onFailure}) {
     }
   }
   function setState(next) {
+    const previous=state
     if(next.editing || next.activeRoom?.code!==state?.activeRoom?.code ||
       next.pets.find(p=>p.active)?.id!==state?.pets.find(p=>p.active)?.id) foley.setTarget(null)
     const roomChanged=state?.activeRoom?.code!==next.activeRoom?.code
@@ -147,8 +153,9 @@ export function createLotWorld(canvas,{onFailure}) {
       refreshShadow=true
     }
     if(roomChanged && !changed)models.setFocus(next.activeRoom?.code ?? null)
-    setResidents()
-    markers.update(state)
+    if(previous?.pets!==next.pets)setResidents()
+    if(changed || previous?.activeRoom!==next.activeRoom || previous?.editing!==next.editing ||
+      previous?.selectedId!==next.selectedId || previous?.hover!==next.hover)markers.update(state)
     const active=state.plan.byCode.get(state.activeRoom?.code)
     const selected=state.activeRoom?.code || 'lote'
     if(selected!==lastRoom){
@@ -170,14 +177,13 @@ export function createLotWorld(canvas,{onFailure}) {
   function render(now) {
     if(dead || !visible || document.hidden)return
     raf=requestAnimationFrame(render)
-    if(!state || now+.75<nextPaint)return
-    const interval=1000/30
-    nextPaint=!nextPaint || now-nextPaint>interval*2 ? now+interval : nextPaint+interval
+    if(!state || !cadence.shouldPaint(now))return
     const elapsed=lastFrame ? now-lastFrame : 33
     const continuous=lastFrame>0 && elapsed>0 && elapsed<=100
     const dt=Math.min(.1,elapsed/1000)
     lastFrame=now;clock+=dt
     try {
+      if(renderer.getPixelRatio()!==Math.min(window.devicePixelRatio || 1,cadence.ratio))resize(...size)
       structure?.update(clock,reduced.matches)
       const walkers=traffic.update(state.plan,state.pets,{now:clock,dt,editing:state.editing,routines:state.routines,
         audibleRoom:state.activeRoom?.code ?? null,inFrame,onAudibleTarget:foley.setTarget,onFoley:foley.play,
@@ -195,19 +201,25 @@ export function createLotWorld(canvas,{onFailure}) {
       if(refreshShadow || projectionChanged || clock-lastShadow>=.085){
         renderer.shadowMap.needsUpdate=true;lastShadow=clock;refreshShadow=false
       }
+      if (!state.editing && state.onMapPins) {
+        const project=(x,z,height)=>{
+          projected.set(x,height,z).project(view.camera)
+          return {x:(projected.x+1)*size[0]/2,y:(1-projected.y)*size[1]/2}
+        }
+        const pets=[]
+        for(const {pet,model} of residents.values()) {
+          if(!model.root.visible)continue
+          const {x,y,z}=model.root.position
+          const head=project(x,z,y+.8),foot=project(x,z,y)
+          pets.push({key:'pet-'+pet.id,head,foot,halfWidth:Math.max(7,(foot.y-head.y)*.8)})
+        }
+        state.onMapPins(project,pets)
+      }
       renderer.render(scene,view.camera)
       if(!canvas.dataset.ready)canvas.dataset.ready='true'
-      // Below ~18 fps for a sustained interval, lower fill cost while keeping
-      // the same camera, models and picking coordinates.
-      frameWindow++
-      if(elapsed>56)slowFrames++
-      if(frameWindow>=60){
-        if(slowFrames>38 && pixelRatio>.85){pixelRatio=Math.max(.85,pixelRatio-.25);resize(...size)}
-        frameWindow=0;slowFrames=0
-      }
     } catch(error) { stop();onFailure(error) }
   }
-  function stop(){cancelAnimationFrame(raf);raf=0;lastFrame=0;nextPaint=0}
+  function stop(){cancelAnimationFrame(raf);raf=0;lastFrame=0;cadence.reset()}
   function resume(){stop();if(visible && !document.hidden && !dead)raf=requestAnimationFrame(render)}
   function inView(value){visible=value;resume()}
   function floorAt(x,y){

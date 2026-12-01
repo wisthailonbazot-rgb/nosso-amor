@@ -23,6 +23,12 @@ const SILENCIO_LIMITE = 65000
 let jaConectou = false
 const listeners = new Map()
 const ME_CACHE_KEY = 'casal.me.v1'
+let privacyRevision = 0
+
+export function canOpenCycle({ user, partner, cyclePrivacy }) {
+  return !!user?.tracks_cycle || (!!partner?.tracks_cycle &&
+    ['resumo', 'completo'].includes(cyclePrivacy?.share))
+}
 
 function loadCachedMe(token) {
   try {
@@ -106,7 +112,7 @@ export const useStore = create((set, get) => ({
   partner: null,
   balance: 0,
   couple: { start_date: '', name: 'Nosso app' },
-  cyclePrivacy: { share: 'resumo' },
+  cyclePrivacy: null,
   pushEnabled: false,
   vapidKey: '',
   online: [],
@@ -155,8 +161,11 @@ export const useStore = create((set, get) => ({
 
   async refreshMe() {
     const token = getToken()
+    const revision = privacyRevision
     const me = await api.get('/api/me', { timeoutMs: 10000 })
     if (!token || token !== getToken()) return
+    // Um evento recebido durante a consulta já contém a preferência mais recente.
+    if (revision !== privacyRevision) me.cycle_privacy = get().cyclePrivacy
     saveCachedMe(me)
     set(meState(me))
     // Reconfere o endereco de push deste aparelho. Ver `sincronizarPush`: o
@@ -197,12 +206,21 @@ export const useStore = create((set, get) => ({
     clearCachedMe()
     jaConectou = false
     get().disconnect()
-    set({ user: null, partner: null, balance: 0, online: [], unread: 0, naoLidas: 0 })
+    set({ user: null, partner: null, cyclePrivacy: null, balance: 0, online: [], unread: 0, naoLidas: 0 })
     marcarIcone(0)
   },
 
   setBalance(balance) {
     set({ balance })
+  },
+
+  setCyclePrivacy(share) {
+    if (!get().user || !['nada', 'resumo', 'completo'].includes(share)) return
+    privacyRevision++
+    const cyclePrivacy = { share }
+    set({ cyclePrivacy })
+    const cached = loadCachedMe(getToken())
+    if (cached) saveCachedMe({ ...cached, cycle_privacy: cyclePrivacy })
   },
 
   // ---------------------------------------------------------------- tempo real
@@ -220,6 +238,7 @@ export const useStore = create((set, get) => ({
     socket = ws
 
     ws.onopen = () => {
+      if (socket !== ws) return
       const reconexao = jaConectou
       jaConectou = true
       retry = 0
@@ -233,7 +252,10 @@ export const useStore = create((set, get) => ({
       // derruba a conexão sem esconder o app, então a visibilidade sozinha não
       // cobriria o caso.
       if (reconexao) {
+        get().refreshMe().catch(() => {})
         get().refreshUnread()
+        emit('resumed', null)
+      } else if (import.meta.env.MODE === 'album-pessoal') {
         emit('resumed', null)
       }
       clearInterval(pingTimer)
@@ -276,6 +298,7 @@ export const useStore = create((set, get) => ({
     }
 
     ws.onmessage = (raw) => {
+      if (socket !== ws) return
       // QUALQUER coisa que chega prova que a conexão está viva — inclusive o
       // `pong`, que não tem outro efeito além deste. Ver o comentário do
       // heartbeat, logo acima.
@@ -287,6 +310,13 @@ export const useStore = create((set, get) => ({
         return
       }
       if (message.event === 'presence') set({ online: message.data.online || [] })
+      if (message.event === 'cycle' && message.data?.reason === 'privacy') {
+        if (message.data.share) get().setCyclePrivacy(message.data.share)
+        else {
+          privacyRevision++
+          get().refreshMe().catch(() => {})
+        }
+      }
       if (message.event === 'notification') {
         set({ unread: get().unread + 1 })
       }
@@ -305,9 +335,11 @@ export const useStore = create((set, get) => ({
     }
 
     ws.onclose = () => {
+      if (socket !== ws) return
       socket = null
       clearInterval(pingTimer)
       set({ connection: 'offline' })
+      emit('disconnected', null)
       if (getToken()) get().scheduleReconnect()
     }
 

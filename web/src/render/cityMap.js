@@ -2,13 +2,63 @@ export const CITY_COLS = 22
 export const CITY_ROWS = 18
 
 export const CITY_PLACES = [
-  { code: 'casa', name: 'Nossa casa', hint: 'Decorar e cuidar dos bichinhos', route: '/casa', x: 2, y: 2, w: 5, d: 4, door: [7, 6], color: '#e9a6b5', roof: '#9d526d' },
-  { code: 'fliperama', name: 'Fliperama', hint: 'Todos os jogos do casal', route: '/jogos', x: 14, y: 2, w: 4, d: 4, door: [13, 6], color: '#8b79bd', roof: '#51447d' },
-  { code: 'petshop', name: 'Pet shop', hint: 'Cuidar e brincar com a família', route: '/pet', x: 2, y: 12, w: 4, d: 3, door: [6, 12], color: '#79b899', roof: '#3d7d64' },
-  { code: 'mercado', name: 'Shopping do Coração', hint: 'Móveis, roupas e itens do pet', route: '/loja?tab=house', x: 14, y: 11, w: 5, d: 4, door: [14, 10], color: '#e8ba62', roof: '#a16b35' },
-  { code: 'praca', name: 'Praça do casal', hint: 'Momentos e lembranças', route: '/momentos', x: 15, y: 6, w: 5, d: 3, door: [14, 7], color: '#70af78', roof: '#437e4b', outdoor: true },
-  { code: 'missoes', name: 'Central de missões', hint: 'Tarefas que rendem Corações', route: '/tarefas', x: 7, y: 1, w: 3, d: 4, door: [9, 5], color: '#74a7c9', roof: '#406987' },
+  {
+    code: 'casa', name: 'Nossa casa', icon: 'home',
+    hint: 'Decorar e cuidar dos bichinhos', route: '/casa',
+    actions: [
+      {label: 'Entrar em casa', to: '/casa'},
+    ],
+    x: 2, y: 2, w: 5, d: 4, door: [7, 6], color: '#e9a6b5', roof: '#9d526d',
+  },
+  {
+    code: 'fliperama', name: 'Fliperama', icon: 'game',
+    hint: 'Todos os jogos do casal', route: '/jogos',
+    actions: [
+      {label: 'Escolher um jogo', to: '/jogos'},
+    ],
+    x: 14, y: 2, w: 4, d: 4, door: [13, 6], color: '#8b79bd', roof: '#51447d',
+  },
+  {
+    code: 'petshop', name: 'Pet shop', icon: 'paw',
+    hint: 'Comida, brinquedos e cuidados', route: '/pet',
+    actions: [
+      {label: 'Comprar para o pet', to: '/loja?tab=pet'},
+      {label: 'Cuidar do bichinho', to: '/pet'},
+    ],
+    x: 2, y: 12, w: 4, d: 3, door: [6, 12], color: '#79b899', roof: '#3d7d64',
+  },
+  {
+    code: 'mercado', name: 'Mercado do Coração', icon: 'bag',
+    hint: 'Móveis para casa e roupas para o avatar', route: '/loja?tab=house',
+    actions: [
+      {label: 'Comprar móveis', to: '/loja?tab=house'},
+      {label: 'Comprar roupas', to: '/loja?tab=avatar'},
+    ],
+    x: 14, y: 11, w: 5, d: 4, door: [14, 10], color: '#e8ba62', roof: '#a16b35',
+  },
+  {
+    code: 'praca', name: 'Praça do casal', icon: 'camera',
+    hint: 'Momentos e lembranças', route: '/momentos',
+    actions: [
+      {label: 'Ver momentos', to: '/momentos'},
+    ],
+    x: 15, y: 6, w: 5, d: 3, door: [14, 7], color: '#70af78', roof: '#437e4b', outdoor: true,
+  },
+  {
+    code: 'missoes', name: 'Central de missões', icon: 'check',
+    hint: 'Tarefas que rendem Corações', route: '/tarefas',
+    actions: [
+      {label: 'Abrir tarefas', to: '/tarefas'},
+    ],
+    x: 7, y: 1, w: 3, d: 4, door: [9, 5], color: '#74a7c9', roof: '#406987',
+  },
 ]
+
+export function cityStopAvailable(walk,code) {
+  if(!walk)return true
+  const {leg,at,visits=[]}=walk.progress
+  return !leg && code!==at && !visits.includes(code) && (code!=='casa' || visits.length>0)
+}
 
 const key = (x, y) => `${x},${y}`
 const inside = (x, y) => x >= 0 && y >= 0 && x < CITY_COLS && y < CITY_ROWS

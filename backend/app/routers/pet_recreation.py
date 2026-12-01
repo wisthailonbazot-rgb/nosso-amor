@@ -1,5 +1,5 @@
 """Brincar de buscar e passear pelo bairro nos dois aparelhos do casal."""
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from typing import Literal
 from uuid import uuid4
@@ -18,7 +18,6 @@ from ..security import current_user
 from .pet import _log, _reserve_care, pet_out
 
 router = APIRouter(prefix="/api/pet", tags=["pet"])
-MIN_FETCH_SECONDS = 6
 # Ponto de entrada na calçada principal e extensão da passagem até a porta.
 # Os dois lados da avenida se conectam somente nas faixas de pedestres.
 SIDEWALKS = {
@@ -63,8 +62,8 @@ def output(run):
     return {
         "id": run.id, "pet_id": run.pet_id, "kind": run.kind, "status": run.status,
         "started_at": utc_iso(run.started_at), "ends_at": utc_iso(run.expires_at),
-        "ready_at": utc_iso(run.started_at + timedelta(seconds=MIN_FETCH_SECONDS)),
-        "min_seconds": MIN_FETCH_SECONDS, "revision": run.revision,
+        "ready_at": utc_iso(run.started_at),
+        "min_seconds": 0, "revision": run.revision,
         "progress": run.progress or {}, "applied": run.effect or {},
     }
 
@@ -219,8 +218,6 @@ def fetch_return(session_id: str, payload: FetchReturnIn, user: User = Depends(c
 def fetch_finish(session_id: str, payload: FetchIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     pet, run = mutation_target(db, session_id, "fetch")
     if run.status == "active":
-        if now_utc() < run.started_at + timedelta(seconds=MIN_FETCH_SECONDS):
-            raise HTTPException(409, "Espere a bolinha voltar antes de concluir.")
         if run.progress.get("returns", 0) != payload.returns:
             raise HTTPException(409, "Devolva a bolinha três vezes para concluir.")
     return finish_run(db, user, pet, run, {"happiness": 6, "energy": -3})
@@ -289,8 +286,6 @@ def walk_arrive(session_id: str, payload: ArriveIn, user: User = Depends(current
         return output(run)
     if run.revision != payload.revision:
         raise HTTPException(409, "O percurso mudou no outro aparelho.")
-    if now_utc().replace(tzinfo=timezone.utc) < datetime.fromisoformat(leg["arrives_at"]):
-        raise HTTPException(409, "Seu bichinho ainda está caminhando.")
     place = leg["to"]
     visits = list(progress["visits"])
     if place != "casa":
