@@ -20,26 +20,31 @@ const ICON = {
 
 export default function Notifications() {
   const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const refreshUnread = useStore((s) => s.refreshUnread)
   const navigate = useNavigate()
 
   useEffect(() => {
     let alive = true
+    setError('')
     api
       .get('/api/notifications')
       .then((result) => {
         if (!alive) return
         setData(result)
         // abrir a tela ja e ter lido
-        return api.post('/api/notifications/read').then(refreshUnread)
+        return api.post('/api/notifications/read').then(refreshUnread).catch(() => {
+          if (alive) setError('Não foi possível marcar os avisos como lidos.')
+        })
       })
-      .catch(() => alive && setData({ items: [] }))
+      .catch(() => alive && setError('Não foi possível carregar os avisos.'))
     return () => {
       alive = false
     }
-  }, [refreshUnread])
+  }, [refreshUnread, attempt])
 
-  if (!data) {
+  if (!data && !error) {
     return (
       <div className="full-center">
         <div className="spinner" />
@@ -50,11 +55,15 @@ export default function Notifications() {
   return (
     <>
       <h1 className="screen-title">Avisos</h1>
-      {data.items.length === 0 && (
+      {error && <div className="card" role="alert">
+        <p>{error}</p>
+        <button className="btn-ghost" onClick={() => setAttempt(n => n + 1)}>Tentar novamente</button>
+      </div>}
+      {data?.items.length === 0 && (
         <div className="card center muted">Nenhum aviso por aqui ainda.</div>
       )}
       <div className="stack">
-        {data.items.map((item) => (
+        {data?.items.map((item) => (
           <button
             key={item.id}
             className="card tight"

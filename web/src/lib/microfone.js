@@ -358,7 +358,7 @@ export async function pedirMicrofone() {
     return {
       ok: false,
       bloqueado: false,
-      motivo: 'Sem HTTPS o navegador não deixa gravar, e nem chega a perguntar. Abre o app pelo endereço com o cadeado.',
+      motivo: 'Abra o app por uma conexão segura para usar o microfone.',
       passos: [],
     }
   }
@@ -471,7 +471,7 @@ export async function pedirMicrofone() {
           // atalho, é o único caminho até os ajustes; se já for navegador, não
           // atrapalha ninguém.
           abrirNoChrome: true,
-          motivo: 'Existe microfone no aparelho (o diagnóstico achou 1) — então não é a chave geral nem a permissão do navegador. O que está negado é a permissão DESTE ENDEREÇO, e enquanto estiver assim ele não pergunta de novo:',
+          motivo: 'O microfone está bloqueado para este site. Libere a permissão nos ajustes do navegador.',
           passos: comoLiberar(onde, 'site-negado'),
         }
       }
@@ -499,7 +499,7 @@ export async function pedirMicrofone() {
       bloqueado: false,
       erro: nome,
       resumo,
-      motivo: tabela[nome] || `Não consegui acessar o microfone (${nome}).`,
+      motivo: tabela[nome] || 'Não foi possível acessar o microfone. Confira a permissão e tente novamente.',
       passos: geral ? comoLiberar(onde, 'geral') : [],
     }
   }

@@ -119,8 +119,8 @@ function urlBase64ToUint8Array(base64String) {
  * Devolve { ok, reason } — nunca lanca, pra tela poder explicar o que houve.
  */
 export async function enablePush(vapidPublicKey) {
-  if (!supported()) return { ok: false, reason: 'Este navegador nao suporta notificacao.' }
-  if (!vapidPublicKey) return { ok: false, reason: 'O servidor esta sem chave de notificacao.' }
+  if (!supported()) return { ok: false, reason: 'Este navegador não permite notificações.' }
+  if (!vapidPublicKey) return { ok: false, reason: 'As notificações estão indisponíveis no momento.' }
   if (isApple() && !isStandalone()) {
     return {
       ok: false,
@@ -130,7 +130,7 @@ export async function enablePush(vapidPublicKey) {
   }
 
   const registration = (await registerServiceWorker()) || (await navigator.serviceWorker.ready)
-  if (!registration) return { ok: false, reason: 'Nao consegui registrar o service worker.' }
+  if (!registration) return { ok: false, reason: 'Não foi possível ligar as notificações. Tente novamente.' }
 
   let perm = Notification.permission
   if (perm === 'default') perm = await Notification.requestPermission()
@@ -139,8 +139,8 @@ export async function enablePush(vapidPublicKey) {
       ok: false,
       reason:
         perm === 'denied'
-          ? 'Permissao negada. Libere nos ajustes do aparelho.'
-          : 'Permissao nao concedida.',
+          ? 'Notificações bloqueadas. Libere nos ajustes do aparelho.'
+          : 'Permita as notificações para receber avisos.',
     }
   }
 
@@ -167,7 +167,7 @@ export async function enablePush(vapidPublicKey) {
         applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
       })
     } catch (err) {
-      return { ok: false, reason: `O aparelho recusou a assinatura: ${err.message}` }
+      return { ok: false, reason: 'Não foi possível ligar as notificações. Confira a permissão nos ajustes.' }
     }
   }
 
@@ -180,7 +180,7 @@ export async function enablePush(vapidPublicKey) {
       label: deviceLabel(),
     })
   } catch (err) {
-    return { ok: false, reason: `O servidor recusou o registro: ${err.message}` }
+    return { ok: false, reason: 'Não foi possível ligar as notificações. Confira sua conexão e tente novamente.' }
   }
   return { ok: true, reason: '' }
 }

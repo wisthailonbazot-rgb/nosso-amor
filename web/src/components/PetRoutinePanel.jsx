@@ -12,7 +12,7 @@ const TABS = { company: 'Companhia', rest: 'Descanso', train: 'Treino', forage: 
 
 function effects(changes) {
   return Object.entries(changes || {}).map(([key, value]) =>
-    `${value > 0 ? '+' : '−'}${Math.abs(value)} ${STAT[key] || key}`).join(' · ')
+    `${value > 0 ? '+' : '−'}${Math.abs(value)} ${STAT[key] || 'bem-estar'}`).join(' · ')
 }
 
 function targetKey(t) {
@@ -179,7 +179,7 @@ function Panel({roomCode,onActivity,focusItem}) {
         <div className={'pr-scene pr-' + option.action}>
           <div className="pr-mini" aria-hidden="true"><ItemPreview item={preview} scale={1}/></div>
           <div><h4>{option.title}</h4>
-            {current ? <p>Com {pet.name} · {current.room_code === room.code ? room.name : current.room_code}</p> :
+            {current ? <p>Com {pet.name}{current.room_code === room.code && ' · ' + room.name}</p> :
               <p>{target?.name}</p>}
             <small>{effects(option.effect)}{(current?.companion || (!current && target?.companion)) && ' · +2 alegria pelo cantinho'}</small>
           </div>

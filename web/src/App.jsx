@@ -20,7 +20,7 @@ import Notifications from './screens/Notifications'
 function DownloadRetry() {
   return <section className="card" role="alert">
     <h2>Esta tela não carregou</h2>
-    <p>Confira a conexão para baixar os arquivos desta tela.</p>
+    <p>Confira sua conexão e tente novamente.</p>
     <button className="btn btn-primary" onClick={()=>window.location.reload()}>Tentar novamente</button>
   </section>
 }

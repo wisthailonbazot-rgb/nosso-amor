@@ -212,7 +212,7 @@ export default function House() {
       if (missing > 0) {
         const unavailable = missing === 1 ? '1 unidade indisponível' : missing + ' unidades indisponíveis'
         const placed = elsewhere === 1 ? '1 em outro cômodo' : elsewhere + ' em outros cômodos'
-        messages.push((spec?.name || code) + ' · ' + unavailable + ' (' + placed + ').')
+        messages.push((spec?.name || 'Móvel') + ' · ' + unavailable + ' (' + placed + ').')
       }
     }
     return messages.length ? messages.join(' ') + ' Em Móveis, selecione o excedente e use Guardar.' : ''
@@ -317,7 +317,7 @@ export default function House() {
     if (phase === 'start') {
       if (stroke.current) return
       if (!internalEdge(room,tile,wallTool.axis)) {
-        setStatus({kind:'warn',text:'Escolha uma aresta entre duas células do cômodo.'})
+        setStatus({kind:'warn',text:'Escolha a borda entre dois quadrados do piso.'})
         return
       }
       setStatus(null)
@@ -571,7 +571,7 @@ export default function House() {
       <div className={'construction-layout' + (editing ? ' in-edit' : '')}>
       <div className="construction-stage">
       {editing && <div className="construction-room-head">
-        <div><h2>{room.name}</h2><span>{room.outdoor ? 'Área externa' : 'Interior'} · {room.w} × {room.h} células</span></div>
+        <div><h2>{room.name}</h2><span>{room.outdoor ? 'Área externa' : 'Interior'} · {room.w} × {room.h} quadrados</span></div>
         <span className="construction-preview">{viewingSaved ? 'Versão salva' : 'Prévia'}</span>
       </div>}
       {editing && edit.designName && <div className="room-design-compare">
@@ -601,7 +601,7 @@ export default function House() {
           pets={scenePets}
           onVisit={navigate}
           onTapPet={openResident}
-          sceneActions={!editing && <HouseMapActions pets={residents} selected={resident} room={room}
+          sceneActions={!editing && <HouseMapActions catalog={data.catalog} pets={residents} selected={resident} room={room}
             busy={careBusy} notice={careNotice} onCare={care} onSelect={openResident}
             onClose={()=>setResidentId(null)} onTapItem={tapItem}/>}
 
@@ -619,9 +619,8 @@ export default function House() {
       {!editing && activeRuns.length>0 && <div className="house-active-routines" role="status">
         <strong>Rotinas ativas</strong>
         <ul>{activeRuns.map(run=><li key={run.id}>
-          {residents.find(p=>p.id===run.pet_id)?.name || 'Bichinho'} · {routineNames[run.action] || run.action}
-          {' · '}{data.rooms.find(r=>r.code===run.room_code)?.name || run.room_code}
-          {run.ends_at && <> · Concluir a partir de <time dateTime={run.ends_at}>{new Date(run.ends_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time></>}
+          {residents.find(p=>p.id===run.pet_id)?.name || 'Bichinho'} · {routineNames[run.action] || 'Atividade'}
+          {' · '}{data.rooms.find(r=>r.code===run.room_code)?.name || 'Casa'}
         </li>)}</ul>
       </div>}
       {editing ? roomTabs : <div className="house-room-tools">
@@ -660,7 +659,7 @@ export default function House() {
         {draft.length > 0 && <label className="field"><span>Objetos neste cômodo</span>
           <select value={selectedId ?? ''} onChange={e => setSelectedId(draft.find(i => String(i.id) === e.target.value)?.id ?? null)}>
             <option value="">Escolha um objeto</option>
-            {draft.map(i => <option key={i.id} value={i.id}>{data.catalog.find(s => s.code === i.code)?.name || i.code} · coluna {i.col+1}, linha {i.row+1}</option>)}
+            {draft.map(i => <option key={i.id} value={i.id}>{data.catalog.find(s => s.code === i.code)?.name || 'Móvel'} · coluna {i.col+1}, linha {i.row+1}</option>)}
           </select>
         </label>}
         {selected && <>

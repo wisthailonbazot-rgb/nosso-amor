@@ -73,7 +73,7 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
       if(next.status!=='active') {
         ended.add(next.id)
         if(run && run.id!==next.id) return
-        feedback=next.status==='completed'?resultText(next):next.status==='expired'?'A sessão expirou.':'Brincadeira cancelada.'
+        feedback=next.status==='completed'?resultText(next):next.status==='expired'?'O tempo da brincadeira acabou.':'Brincadeira cancelada.'
         error=''
         clearRun();paint();return
       }
@@ -107,7 +107,7 @@ export function usePetStagePlay(pet,receivePet,sceneAudio) {
         if(!live || stamp!==version || busy) return
         const wasActive=!!run
         accept(result.active)
-        if(wasActive && !result.active) {feedback='A sessão terminou.';paint()}
+        if(wasActive && !result.active) {feedback='A brincadeira terminou.';paint()}
       } catch(e) {
         if(live && stamp===version && !busy) {error=e.message;paint()}
       }
@@ -210,8 +210,8 @@ export function PetStagePlayControls({play}) {
   const {game,busy,error,feedback,controls}=play
   const reduced=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const canThrow=game && !play.paused && !play.pendingReturn && play.phase==='ready' && play.returns<3 && !busy
-  const hint=!game?'':play.pendingReturn ? (busy?'Confirmando retorno…':`O retorno ${play.pendingReturn} aguarda confirmação.`) :
-    play.paused?'Brincadeira pausada.':play.returns>=3?(play.finishHere?'Concluindo os três retornos…':'Três retornos confirmados.'):
+  const hint=!game?'':play.pendingReturn ? (busy?'Salvando a jogada…':'A jogada ainda não foi salva.') :
+    play.paused?'Brincadeira pausada.':play.returns>=3?(play.finishHere?'Terminando a brincadeira…':'A bola voltou três vezes.'):
     play.phase==='ready'?'Toque no chão ou arraste para lançar.':play.phase==='chase'?'Seguindo a bola…':
     play.phase==='touch'?game.profile.contact+'.':'A bola está voltando.'
   return <section className="pet-fetch-control" aria-label="Rolar bolinha">
@@ -219,7 +219,7 @@ export function PetStagePlayControls({play}) {
       onClick={()=>controls?.start()}>Rolar bolinha</button>:<>
       <div className="pet-fetch-score"><strong>Rolar bolinha</strong><span>{play.returns}/3 retornos</span></div>
       <p className="pet-fetch-hint" role="status">{hint}</p>
-      {play.pendingReturn>0 && !busy && <button type="button" onClick={()=>controls?.check()}>Conferir retorno</button>}
+      {play.pendingReturn>0 && !busy && <button type="button" onClick={()=>controls?.check()}>Tentar salvar a jogada</button>}
       {play.returns===3 && !play.finishHere && !play.paused && <button type="button" disabled={!!busy}
         onClick={()=>controls?.finish()}>Concluir brincadeira</button>}
       <div className="pet-fetch-buttons">

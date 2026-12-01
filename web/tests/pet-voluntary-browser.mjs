@@ -64,7 +64,7 @@ test('repetir cuidados no jardim e concluir o trecho do passeio antes do fim da 
       if(finished)assert.equal((await finished.json()).status,'completed')
     }
     await page.goto('/cidade')
-    await button('Ver em 2D').click()
+    await button('Ver mapa fixo').click()
     const walk=await post(button('Sair para passear'),'/api/pet/walk/start')
     const path='/api/pet/walk/'+walk.id
     const going=await post(page.locator('button[data-place=mercado]'),path+'/go')

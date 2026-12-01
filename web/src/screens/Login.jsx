@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import Icon from '../components/Icon'
-import { api } from '../api'
+import { api, feedback } from '../api'
 import { useStore } from '../store'
 
 export default function Login() {
@@ -20,7 +20,7 @@ export default function Login() {
         // Sao duas pessoas: nao faz sentido digitar login. Escolhe no botao.
         if (data.users.length === 1) setSlug(data.users[0].slug)
       })
-      .catch(() => setError('Não consegui falar com o servidor.'))
+      .catch(() => setError('Não foi possível carregar os perfis. Confira sua conexão.'))
   }, [])
 
   async function submit(event) {
@@ -31,7 +31,7 @@ export default function Login() {
     try {
       await login(slug, password)
     } catch (err) {
-      setError(err.message || 'Deu erro ao entrar.')
+      setError(feedback(err, 'Não foi possível entrar. Tente novamente.'))
       setBusy(false)
     }
   }
@@ -49,6 +49,7 @@ export default function Login() {
       </p>
       {error && <div className="alert alert-error">{error}</div>}
 
+      {!config && error && <button type="button" className="btn-ghost btn-block" onClick={() => window.location.reload()}>Tentar novamente</button>}
       <form onSubmit={submit}>
         {config?.users?.length > 1 && (
           <div className="who-grid">

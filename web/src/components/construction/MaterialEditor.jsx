@@ -9,7 +9,7 @@ function Samples({title, codes, selected, onSelect, room, wall = false}) {
       onClick={() => onSelect(code)}>
       <span aria-hidden="true" className={'construction-swatch' + (wall ? ' wall-sample' : '')}
         data-finish={wall ? undefined : sampleFinish(code, room)} style={{backgroundColor:specs[code]?.base}}/>
-      <span>{specs[code]?.label || code}</span>
+      <span>{specs[code]?.label || 'Outro acabamento'}</span>
     </button>)}
   </div>
 }
@@ -55,7 +55,7 @@ export function PrecisionGrid({room, onStroke, overlay, axis}) {
   }
   return <details className="construction-plan">
     <summary>Desenhar na vista superior <span>{room.w} × {room.h}</span></summary>
-    <p className="construction-key-hint">Use as setas para escolher a célula e Espaço ou Enter para aplicar.</p>
+    <p className="construction-key-hint">Use as setas para escolher o quadrado e Espaço ou Enter para aplicar.</p>
     <div className="construction-map"><div className="construction-grid" style={{'--cols':room.w}}
       role="group" aria-label={'Grade de ' + room.name}
       onPointerDown={down} onPointerUp={e => stop(e, 'end')}
@@ -66,7 +66,7 @@ export function PrecisionGrid({room, onStroke, overlay, axis}) {
         const material = lookup.get(index) || room.floor
         const edge = edges.get(index)
         const segment = edge ? ({wall:'parede',door:'porta',window:'janela'})[edge.kind] + (edge.height==='half'?' de meia altura':' inteira') : 'livre'
-        const description = axis ? (axis==='v'?'borda esquerda':'borda de trás') + ', ' + segment : FLOOR_MATERIALS[material]?.label || material
+        const description = axis ? (axis==='v'?'borda esquerda':'borda de trás') + ', ' + segment : FLOOR_MATERIALS[material]?.label || 'Acabamento'
         return <button key={index} type="button" data-finish={sampleFinish(material, room)}
           style={{backgroundColor:FLOOR_MATERIALS[material]?.base, backgroundPosition:`${col*100}% ${row*100}%`}}
           tabIndex={focus === index ? 0 : -1} onFocus={() => setFocus(index)}
@@ -93,7 +93,7 @@ export default function MaterialEditor({room, data, mode, material, onMaterial, 
     </>}
   </>
   return <>
-    <div className="construction-label"><h3>Revestimentos</h3><span>{room.tiles.length} / {room.w * room.h} células</span></div>
+    <div className="construction-label"><h3>Revestimentos</h3><span>{room.tiles.length} / {room.w * room.h} quadrados</span></div>
     <Samples title="Revestimentos" room={room} codes={data.tile_materials || data.floors} selected={material} onSelect={onMaterial}/>
     <div className="construction-tools" role="group" aria-label="Ferramenta de piso">
       <button type="button" aria-pressed={shape === 'brush' && material !== null} onClick={() => onShape('brush')}>Traço livre</button>

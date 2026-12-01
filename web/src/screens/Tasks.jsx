@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { api } from '../api'
+import { api, feedback } from '../api'
 import { useStore, subscribe } from '../store'
 import Icon from '../components/Icon'
 
@@ -29,7 +29,7 @@ function NewTask({ partner, me, onDone, onCancel }) {
       })
       onDone()
     } catch (err) {
-      setError(err.message)
+      setError(feedback(err, 'Não foi possível salvar a tarefa.'))
       setBusy(false)
     }
   }
@@ -108,7 +108,7 @@ export default function Tasks() {
   }
 
   useEffect(() => {
-    load().catch((err) => setStatus({ kind: 'error', text: err.message }))
+    load().catch((err) => setStatus({ kind: 'error', text: feedback(err, 'Não foi possível carregar as tarefas.') }))
     // o outro concluiu alguma coisa: a lista se atualiza sozinha
     return subscribe('tasks', () => load().catch(() => {}))
   }, [])
@@ -125,7 +125,7 @@ export default function Tasks() {
       }
       await load()
     } catch (err) {
-      setStatus({ kind: 'error', text: err.message })
+      setStatus({ kind: 'error', text: feedback(err, 'Não foi possível atualizar a tarefa.') })
     }
     setBusyId(null)
   }
@@ -139,7 +139,7 @@ export default function Tasks() {
       setStatus({ kind: 'ok', text: `Missão cumprida: +${result.earned_each} Corações para cada um!` })
       await load()
     } catch (err) {
-      setStatus({ kind: 'error', text: err.message })
+      setStatus({ kind: 'error', text: feedback(err, 'Não foi possível receber a recompensa.') })
     }
     setBusyId(null)
   }
@@ -150,12 +150,16 @@ export default function Tasks() {
       await api.del(`/api/tasks/${task.id}`)
       await load()
     } catch (err) {
-      setStatus({ kind: 'error', text: err.message })
+      setStatus({ kind: 'error', text: feedback(err, 'Não foi possível apagar a tarefa.') })
     }
     setBusyId(null)
   }
 
   if (!data) {
+    if (status?.kind === 'error') return <div className="card" role="alert">
+      <p>{status.text}</p>
+      <button className="btn-ghost" onClick={() => window.location.reload()}>Tentar novamente</button>
+    </div>
     return (
       <div className="full-center">
         <div className="spinner" />

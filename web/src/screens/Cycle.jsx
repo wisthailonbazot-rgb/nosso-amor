@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api, getToken } from '../api'
+import { api, feedback, getToken } from '../api'
 import { subscribe, useStore } from '../store'
 import Icon from '../components/Icon'
 import { addDays, parts, prettyDay, today, toDayString, toLocalDate } from '../lib/dates'
@@ -122,7 +122,7 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
       setLog(registro)
       setConflito(false)
       setErro('')
-    }).catch(e => { if (!controller.signal.aborted) setErro(e.message) })
+    }).catch(e => { if (!controller.signal.aborted) setErro(feedback(e, 'Não foi possível carregar o registro.')) })
     return () => controller.abort()
   }, [dia, tentativa])
 
@@ -150,7 +150,7 @@ function RegistroDoDia({ dia, opcoes, aoSalvar, aoFechar }) {
       aoSalvar(dia)
     } catch (e) {
       setConflito(e.status === 409)
-      setErro(e.status === 409 ? 'Esse campo mudou em outra edição. Seu rascunho continua aqui.' : e.message)
+      setErro(e.status === 409 ? 'Esse campo mudou em outra edição. Seu rascunho continua aqui.' : feedback(e, 'Não foi possível salvar o registro.'))
     } finally {
       setSalvando(false)
     }
@@ -265,7 +265,7 @@ function PeriodoNoDia({ dia, revisao, ocupado, mudar }) {
     setErro('')
     api.get(`/api/cycle/periods?before=${addDays(dia, 1)}&limit=1`, {signal: controller.signal})
       .then(r => { if (!controller.signal.aborted) setPeriodo(r.items[0] || null) })
-      .catch(e => { if (!controller.signal.aborted) setErro(e.message) })
+      .catch(e => { if (!controller.signal.aborted) setErro(feedback(e, 'Não foi possível carregar o histórico.')) })
     return () => controller.abort()
   }, [dia, revisao, tentativa])
   if (erro) return <div role="alert" className="alert alert-error">{erro}{' '}
@@ -300,7 +300,7 @@ function DiaCompartilhado({dia, opcoes, registroDeHoje}) {
     const controller = new AbortController()
     api.get('/api/cycle/day/' + dia, {signal: controller.signal}).then(r => {
       if (!controller.signal.aborted) { setLog(r.log); setErro('') }
-    }).catch(e => { if (!controller.signal.aborted) { setLog(null); setErro(e.message) } })
+    }).catch(e => { if (!controller.signal.aborted) { setLog(null); setErro(feedback(e, 'Não foi possível carregar o registro.')) } })
     return () => controller.abort()
   }, [dia, tentativa, registroDeHoje])
   if (erro) return <div role="alert" className="alert alert-error">{erro}{' '}
@@ -395,7 +395,7 @@ export default function Cycle() {
     }
     ler().catch(e => {
       if (signal.aborted) return
-      setErroCarga(e.message)
+      setErroCarga(feedback(e, 'Não foi possível atualizar o calendário. Tente novamente.'))
       setCal(null)
       setPeriodos(null)
       setDados(anterior => anterior?.is_owner ? anterior : null)
@@ -421,7 +421,7 @@ export default function Cycle() {
       setStatus({ kind: 'ok', text: mensagem })
       carregar()
     } catch (e) {
-      setStatus({ kind: 'error', text: e.message })
+      setStatus({ kind: 'error', text: feedback(e, 'Não foi possível atualizar o período.') })
       carregar()
     } finally { setOcupado(false) }
   }
@@ -437,7 +437,7 @@ export default function Cycle() {
       setDados(visao => visao && {...visao, privacy: confirmado.share})
       carregar()
     } catch (e) {
-      setStatus({kind: 'error', text: e.message})
+      setStatus({kind: 'error', text: feedback(e, 'Não foi possível alterar o compartilhamento.')})
     } finally { setOcupado(false) }
   }
 
@@ -456,7 +456,7 @@ export default function Cycle() {
     return (
       <>
         <h1 className="screen-title">Ciclo</h1>
-        <div className="card center muted">{dados.reason}</div>
+        <div className="card center muted">{dados.reason === 'O ciclo está privado.' ? 'O ciclo está privado.' : dados.reason === 'Ninguém está registrando ciclo neste app.' ? 'Ninguém está registrando ciclo neste app.' : 'O ciclo está indisponível.'}</div>
       </>
     )
   }

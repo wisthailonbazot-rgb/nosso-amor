@@ -201,7 +201,7 @@ export default function Games({ gameCode } = {}) {
   // "Jogos" inteira inutil pra quem ainda nao adotou.
   const precisaDoPet = jogo === 'corrida' || jogo === 'bolinha'
   const semPet = !pet || !pet.chosen
-  if (precisaDoPet && !carregouPet) return <div className="full-center"><div className="spinner" /></div>
+  if (precisaDoPet && !carregouPet) return <div className="full-center" role="status" aria-label="Abrindo o jogo"><div className="spinner" /></div>
 
   const [left, top] = SPOTS[target]
   // O que impede de jogar agora e a ENERGIA, nao mais um descanso de relogio.
@@ -220,8 +220,7 @@ export default function Games({ gameCode } = {}) {
         <Icon name="paw" size={40} />
         <h2>{pet.name} está cansado</h2>
         <p className="muted small">
-          Correr gasta energia, e ele está no fim dela. Dê comida ou deixe ele
-          descansar um pouco — daqui a pouco volta a valer.
+          Dê comida ou deixe {pet.name} descansar antes da corrida.
         </p>
       </div>
     )

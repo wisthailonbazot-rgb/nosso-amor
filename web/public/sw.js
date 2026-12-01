@@ -20,7 +20,8 @@
 // v16 inclui a cozinha em 3D e os controles por gesto das cenas.
 // v17 abre a casa como início e guarda a nova entrada dos mapas e minigames.
 // v18 guarda o calendário e o jardim atualizados na mesma versão da entrada.
-const CACHE = 'casal-v18'
+// v19 atualiza a leitura do álbum em duas páginas no celular.
+const CACHE = 'casal-v19'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs, { verificarCorpo = false, controller = new AbortController() } = {}) {
@@ -346,9 +347,11 @@ self.addEventListener('push', (event) => {
   try {
     data = event.data ? event.data.json() : {}
   } catch (e) {
-    data = { title: 'Nosso app', body: event.data ? event.data.text() : '' }
+    data = {}
   }
-  data.title = data.title || 'Nosso app'
+  if (!data || typeof data !== 'object') data = {}
+  data.title = typeof data.title === 'string' && data.title || 'Nosso app'
+  if (typeof data.body !== 'string') data.body = ''
   const ack = data.ack || ''
 
   // O numerinho vermelho no icone do app.

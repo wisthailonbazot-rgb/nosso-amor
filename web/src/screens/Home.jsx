@@ -20,6 +20,8 @@ function CheckinCard() {
   const [earned, setEarned] = useState(null)
   const [busy, setBusy] = useState(false)
 
+  const [erro, setErro] = useState('')
+
   async function load() {
     setWallet(await api.get('/api/wallet'))
   }
@@ -32,13 +34,14 @@ function CheckinCard() {
 
   async function checkin() {
     setBusy(true)
+    setErro('')
     try {
       const result = await api.post('/api/wallet/checkin')
       setBalance(result.balance)
       if (!result.already) setEarned(result.earned)
       await load()
     } catch {
-      /* sem rede: o botão continua lá pra tentar de novo */
+      setErro('Não foi possível confirmar a presença. Tente novamente.')
     }
     setBusy(false)
   }
@@ -77,6 +80,7 @@ function CheckinCard() {
         )}
       </div>
 
+      {erro && <p role="alert">{erro}</p>}
       {earned !== null && (
         <div className="alert alert-ok pop" style={{ margin: '12px 0 0' }}>
           +{earned} corações! Sequência de {streak.current} dia

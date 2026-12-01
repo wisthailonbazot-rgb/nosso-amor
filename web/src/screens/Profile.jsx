@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { api } from '../api'
+import { api, feedback } from '../api'
 import Icon from '../components/Icon'
 import { useStore } from '../store'
-import { diagnose, disablePush, enablePush, isApple, isStandalone, permission } from '../push'
-import { diagnosticarAudio, ondeEstamos } from '../audioDiag'
+import { disablePush, enablePush, isApple, isStandalone, permission } from '../push'
+import { diagnosticarAudio } from '../audioDiag'
 import { abrirPergunta, linkParaOChrome } from '../lib/microfone'
 import { stamp } from '../lib/dates'
 
@@ -29,18 +29,17 @@ function TesteDeConexao() {
   async function testar() {
     setOcupado(true)
     setResultado('')
-    const inicio = performance.now()
     try {
       const resposta = await api.get('/api/health', { cache: 'no-store', timeoutMs: 12000 })
       if (resposta?.status !== 'ok') throw Error('Resposta inesperada')
-      setResultado(`O servidor respondeu em ${Math.round(performance.now() - inicio)} ms nesta rede.`)
+      setResultado('Conexão funcionando.')
     } catch {
-      setResultado('O servidor não respondeu nesta rede. Verifique o sinal e tente novamente.')
+      setResultado('Não foi possível conectar. Verifique o sinal e tente novamente.')
     } finally { setOcupado(false) }
   }
   return <div style={{ marginTop: 12 }}>
     <button type="button" className="btn btn-ghost btn-block" disabled={ocupado} onClick={testar}>
-      {ocupado ? 'Verificando conexão…' : 'Testar conexão com o servidor'}
+      {ocupado ? 'Verificando conexão…' : 'Testar conexão'}
     </button>
     <span className="small" role="status">{resultado}</span>
   </div>
@@ -49,14 +48,10 @@ function TesteDeConexao() {
 export default function Profile() {
   const { user, partner, balance, couple, vapidKey, pushEnabled, logout, refreshMe } = useStore()
   const [status, setStatus] = useState(null)
-  const [report, setReport] = useState(() => diagnose())
   // Diagnóstico do microfone: null = nunca rodou, [] = rodando.
   const [audio, setAudio] = useState(null)
   const [testando, setTestando] = useState(false)
   const [amostra, setAmostra] = useState(null)
-  // Os detalhes do aparelho passaram a incluir o ESTADO GUARDADO da permissão,
-  // que só se lê por Promise — então viraram estado em vez de chamada no render.
-  const [detalhes, setDetalhes] = useState(null)
   // O resultado do botão de liberar: { ok, motivo, passos } ou null.
   const [permissao, setPermissao] = useState(null)
   const [message, setMessage] = useState(null)
@@ -79,7 +74,7 @@ export default function Profile() {
       setEditing(false)
       setMessage({ kind: 'ok', text: 'Perfil do casal atualizado.' })
     } catch (err) {
-      setMessage({ kind: 'error', text: err.message })
+      setMessage({ kind: 'error', text: feedback(err, 'Não foi possível concluir. Tente novamente.') })
     }
     setBusy(false)
   }
@@ -99,24 +94,26 @@ export default function Profile() {
   async function turnOn() {
     setBusy(true)
     setMessage(null)
-    const result = await enablePush(vapidKey)
-    setReport(diagnose())
-    setMessage(
-      result.ok
+    try {
+      const result = await enablePush(vapidKey)
+      setMessage(result.ok
         ? { kind: 'ok', text: 'Notificações ligadas neste aparelho.' }
-        : { kind: 'error', text: result.reason }
-    )
-    await loadStatus()
-    setBusy(false)
+        : { kind: 'error', text: result.reason })
+      await loadStatus()
+    } catch {
+      setMessage({ kind: 'error', text: 'Não foi possível ligar as notificações. Confira a permissão nos ajustes.' })
+    } finally { setBusy(false) }
   }
 
   async function turnOff() {
     setBusy(true)
-    await disablePush()
-    setReport(diagnose())
-    setMessage({ kind: 'ok', text: 'Notificações desligadas neste aparelho.' })
-    await loadStatus()
-    setBusy(false)
+    try {
+      await disablePush()
+      setMessage({ kind: 'ok', text: 'Notificações desligadas neste aparelho.' })
+      await loadStatus()
+    } catch {
+      setMessage({ kind: 'error', text: 'Não foi possível desligar as notificações. Tente novamente.' })
+    } finally { setBusy(false) }
   }
 
   /**
@@ -144,13 +141,12 @@ export default function Profile() {
       if (!result.sent) {
         setMessage({
           kind: 'error',
-          text: result.skipped
-            || 'Nenhum aparelho registrado para você. Ligue as notificações neste aparelho primeiro.',
+          text: 'O teste não foi entregue. Ligue ou reconecte as notificações neste aparelho.',
         })
         setBusy(false)
         return
       }
-      setMessage({ kind: 'warn', text: 'O serviço de push aceitou. Esperando o aparelho mostrar…' })
+      setMessage({ kind: 'warn', text: 'Aviso enviado. Aguardando a confirmação do aparelho…' })
 
       // Até 10 segundos. O caminho servidor → Apple/Google → aparelho → service
       // worker leva alguns segundos, e no iPhone com a tela apagada leva mais.
@@ -164,20 +160,18 @@ export default function Profile() {
       if (!visto) {
         setMessage({
           kind: 'error',
-          text: 'O serviço de push aceitou, mas o aparelho não respondeu em 10s. '
-            + 'No iPhone, o app precisa estar aberto pela Tela de Início (não pelo Safari). '
-            + 'Se estiver, me diga que aparece aqui — é do lado do aparelho, não do servidor.',
+          text: 'O aparelho ainda não confirmou o aviso. Confira se as notificações estão permitidas nos ajustes.',
         })
       } else if (visto.mostrou) {
         setMessage({ kind: 'ok', text: 'Chegou e apareceu neste aparelho. Está funcionando.' })
       } else {
         setMessage({
           kind: 'error',
-          text: `O aparelho recebeu, mas não conseguiu mostrar o aviso${visto.erro ? `: ${visto.erro}` : '.'}`,
+          text: 'O aparelho recebeu o aviso, mas não conseguiu mostrá-lo. Confira os ajustes de notificações.',
         })
       }
     } catch (err) {
-      setMessage({ kind: 'error', text: err.message })
+      setMessage({ kind: 'error', text: feedback(err, 'Não foi possível concluir. Tente novamente.') })
     }
     setBusy(false)
   }
@@ -239,8 +233,7 @@ export default function Profile() {
 
         {!pushEnabled && (
           <div className="alert alert-info">
-            O servidor está sem chave de notificação configurada. Nenhum aviso será
-            entregue até isso ser definido no deploy.
+            Os avisos estão indisponíveis no momento.
           </div>
         )}
 
@@ -252,20 +245,6 @@ export default function Profile() {
             regra da Apple.
           </div>
         )}
-
-        <ul className="check-list">
-          {report.items.map((item) => (
-            <li key={item.label}>
-              <span className={`check-mark ${item.ok ? 'yes' : 'no'}`}>
-                {item.ok ? '✓' : '!'}
-              </span>
-              <span>
-                {item.label}
-                {item.hint && <div className="muted tiny">{item.hint}</div>}
-              </span>
-            </li>
-          ))}
-        </ul>
 
         <div className="row wrap" style={{ marginTop: 14, gap: 8 }}>
           {!granted ? (
@@ -288,34 +267,25 @@ export default function Profile() {
         </div>
 
         {status?.devices?.length > 0 && (
-          <div style={{ marginTop: 14 }}>
-            <p className="card-title" style={{ marginBottom: 6 }}>
-              Aparelhos registrados
-            </p>
+          <details style={{ marginTop: 14 }}>
+            <summary>Aparelhos com notificações</summary>
             {status.devices.map((d) => (
               <div key={d.id} className="row between small" style={{ padding: '5px 0' }}>
-                <span>{d.label}</span>
+                <span>{['iPhone', 'iPad', 'Android', 'PC', 'Mac'].includes(d.label) ? d.label : 'Aparelho'}</span>
                 <span className="muted tiny">
                   {d.last_ok_at ? stamp(d.last_ok_at) : 'sem envio ainda'}
                 </span>
               </div>
             ))}
-          </div>
+          </details>
         )}
       </div>
 
-      {/* ------------------------------------------------- microfone e áudio
-          Existe pelo mesmo motivo do diagnóstico de push logo acima: gravar
-          áudio depende de sete coisas em sequência, e quase todas falham do
-          mesmo jeito — nada acontece. Sem isto, "não funciona" é um chute entre
-          HTTPS, permissão, formato, gravação vazia, envio e reprodução. */}
-      <div className="card">
-        <p className="card-title">Áudio neste aparelho</p>
+      <details className="card">
+        <summary className="card-title">Ajuda com áudio e conexão</summary>
         <p className="muted small">
-          Toque em <strong>Testar o microfone</strong> e fale por dois segundos.
-          Você pode ouvir a gravação aqui. O servidor confere o arquivo de teste
-          e o descarta. Para verificar os dados móveis, desligue o Wi-Fi e toque
-          em <strong>Testar conexão com o servidor</strong>.
+          Para testar o microfone, fale por dois segundos. Você pode ouvir a amostra aqui.
+          Ela é enviada para verificação e descartada, sem aparecer no chat.
         </p>
         {/* O BOTÃO QUE FAZ A PERGUNTA APARECER.
             Ele existe separado do teste dos sete passos por pedido do dono —
@@ -331,7 +301,6 @@ export default function Profile() {
             setPermissao(null)
             const r = await abrirPergunta()
             setPermissao(r)
-            setDetalhes(await ondeEstamos())
           }}
         >
           <Icon name="chat" size={16} /> Liberar o microfone
@@ -379,9 +348,9 @@ export default function Profile() {
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(location.origin + '/perfil')
-                      setMessage('Link copiado. Cola na barra do Chrome.')
+                      setPermissao({ ...permissao, copia: 'Link copiado. Cole na barra do Chrome.' })
                     } catch {
-                      setMessage(location.origin + '/perfil')
+                      setPermissao({ ...permissao, copia: 'Não foi possível copiar. Abra o app pelo Chrome.' })
                     }
                   }}
                 >
@@ -389,11 +358,7 @@ export default function Profile() {
                 </button>
               </div>
             )}
-            {!permissao.ok && permissao.erro && (
-              <p className="tiny" style={{ margin: '8px 0 0', opacity: 0.7 }}>
-                <code>{permissao.resumo || permissao.erro}</code>
-              </p>
-            )}
+            {permissao.copia && <p role="status">{permissao.copia}</p>}
           </div>
         )}
 
@@ -407,8 +372,9 @@ export default function Profile() {
             setAmostra(null)
             try {
               await diagnosticarAudio(setAudio, setAmostra)
+            } catch {
+              setAudio([{ ok: false, label: 'teste', detalhe: 'O teste foi interrompido. Tente novamente.' }])
             } finally {
-              setDetalhes(await ondeEstamos())
               setTestando(false)
             }
           }}
@@ -418,48 +384,15 @@ export default function Profile() {
 
         {amostra && <AmostraDeVoz blob={amostra} />}
         <TesteDeConexao />
-        {audio && audio.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            {audio.map((item, i) => (
-              <div key={i} className="row" style={{ gap: 8, padding: '4px 0' }}>
-                <span aria-hidden="true">{item.ok ? '✅' : '❌'}</span>
-                <div className="grow">
-                  <div className="small">{item.label}</div>
-                  {item.detalhe && <div className="muted tiny">{item.detalhe}</div>}
-                  {/* Quando o conserto está FORA do app — o caso da permissão
-                      bloqueada, em que o navegador não pergunta mais — o passo
-                      traz o caminho de volta, e ele aparece aqui. Sem isso a
-                      pessoa fica tocando no botão esperando uma pergunta que
-                      não vem mais. */}
-                  {item.passos?.length > 0 && (
-                    <ol className="tiny" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                      {item.passos.map((linha, k) => <li key={k} style={{ marginBottom: 3 }}>{linha}</li>)}
-                    </ol>
-                  )}
-                </div>
-              </div>
-            ))}
-            {!testando && (
-              <p className="muted tiny" style={{ marginTop: 6 }}>
-                {audio.every((x) => x.ok)
-                  ? 'Gravação e envio de teste concluídos.'
-                  : 'Parou no passo marcado com ❌. É esse o motivo.'}
-              </p>
-            )}
-          </div>
-        )}
-
-        {detalhes && !testando && (
-          <details style={{ marginTop: 8 }}>
-            <summary className="muted tiny">Detalhes do aparelho</summary>
-            <pre className="muted tiny" style={{ whiteSpace: 'pre-wrap', margin: '6px 0 0' }}>
-              {Object.entries(detalhes || {})
-                .map(([k, v]) => `${k}: ${v}`)
-                .join('\n')}
-            </pre>
-          </details>
-        )}
-      </div>
+        {audio && !testando && <div role="status" className="small">
+          {audio.some(step => !step.ok)
+            ? audio.filter(step => !step.ok).map(step => <div key={step.label}>
+                <p>{step.detalhe}</p>
+                {step.passos?.length > 0 && <ol>{step.passos.map((text, i) => <li key={i}>{text}</li>)}</ol>}
+              </div>)
+            : 'Gravação e envio de teste concluídos.'}
+        </div>}
+      </details>
 
       <div className="card">
         <p className="card-title">Nós dois</p>

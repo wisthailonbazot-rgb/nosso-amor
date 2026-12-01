@@ -68,7 +68,7 @@ export default function PetStage3D(props) {
       {props.children}
       {mode==='fallback' &&
         <button type="button" className="pet-garden-lens" onClick={retry}>
-          <Icon name="inspect" size={15} />Tentar jardim em 3D
+          <Icon name="inspect" size={15} />Tentar abrir a vista giratória
         </button>}
       {mode==='webgl' && !props.playGame &&
         <button type="button" className="pet-garden-lens" aria-controls={canvasId} onClick={()=>setClose(!close)}>

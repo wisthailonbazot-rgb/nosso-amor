@@ -217,7 +217,7 @@ try{
       else assert.equal(decodes,4,'as quatro texturas reais do sofá')
       assert.equal(pending.size,0)
     }else if(['fault','corrupt','badpng'].includes(navigation)){
-      await page.getByText('1 móvel em versão leve.',{exact:true}).waitFor()
+      await page.getByText('Faltam detalhes em um móvel.',{exact:true}).waitFor()
       assert.equal(served.filter(s=>s==='plant_big.glb').length,1)
       await page.waitForFunction(()=>sceneItems().length===44)
       const first=await page.evaluate(()=>sceneItems())
@@ -226,8 +226,8 @@ try{
       const unchanged=items=>items.filter(n=>n.name!=='plant_big').map(n=>n.uuid).sort()
       const firstDownloads=[...served]
       mode='pass'
-      await page.getByRole('button',{name:'Recarregar modelos'}).click()
-      await page.getByText('Todos os móveis em cena estão carregados.',{exact:true}).waitFor()
+      await page.getByRole('button',{name:'Carregar detalhes dos móveis'}).click()
+      await page.getByText('Móveis prontos.',{exact:true}).waitFor()
       const last=await page.evaluate(()=>sceneItems())
       assert.equal(last.length,44)
       assert.ok(last.every(n=>!n.light))

@@ -64,6 +64,7 @@ async function play(page) {
 async function microphone(page, dir) {
   page.setDefaultTimeout(20000)
   await page.goto('/perfil')
+  await page.getByText('Ajuda com áudio e conexão', { exact: true }).click()
   const start = page.getByRole('button', { name: 'Testar o microfone' })
   await start.waitFor()
   await page.evaluate(() => {
@@ -91,8 +92,9 @@ async function microphone(page, dir) {
   assert.deepEqual(await readdir(dir), files)
   await page.evaluate(() => { window.negarMic = true })
   await start.click()
-  await page.getByText(/o navegador respondeu NotAllowedError/).waitFor()
-  assert.equal(await page.getByText('O servidor aceitou o arquivo').count(), 0)
+  await page.locator('details [role="status"]').filter({ hasText: /microfone/i }).waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /NotAllowedError|\/api\//)
+  assert.equal(await page.getByText('Gravação e envio de teste concluídos.').count(), 0)
   return bytes
 }
 

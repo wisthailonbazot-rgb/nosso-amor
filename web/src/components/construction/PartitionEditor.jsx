@@ -36,7 +36,7 @@ export default function PartitionEditor({room, tool, onTool, onStroke}) {
         <button type="button" key={height} aria-pressed={tool.height===height}
           onClick={() => onTool({...tool,height})}>{label}</button>)}
     </div>
-    <p className="construction-hint">{tool.axis==='v'?'Arraste pela borda esquerda das células, de cima para baixo.':'Arraste pela borda de trás das células, da esquerda para a direita.'}</p>
+    <p className="construction-hint">{tool.axis==='v'?'Arraste pela borda esquerda dos quadrados, de cima para baixo.':'Arraste pela borda de trás dos quadrados, da esquerda para a direita.'}</p>
     <PrecisionGrid room={room} onStroke={onStroke} axis={tool.axis} overlay={<PartitionOverlay room={room}/>}/>
   </>
 }

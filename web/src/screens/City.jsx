@@ -47,7 +47,7 @@ export default function City() {
     <header className="city-guide-heading">
       <h1 className="screen-title">Cidade do casal</h1>
       <button type="button" className="city-format" onClick={()=>updateMap(selected,!flat)}>
-        {flat?'Ver em 3D':'Ver em 2D'}
+        {flat?'Explorar o bairro':'Ver mapa fixo'}
       </button>
     </header>
     <p className="city-guide-help">{walk.active
@@ -55,7 +55,7 @@ export default function City() {
       : 'Escolha um prédio para ver compras e serviços. Toque na rua para caminhar.'}
       {!flat && ' Arraste para girar o bairro.'}</p>
     {flat ? <CityCanvas {...props}/> : Scene ? <Scene {...props} onFallback={()=>updateMap(selected,true)}/>
-      : <div className="lot-loading" role="status">Preparando o bairro em 3D…</div>}
+      : <div className="lot-loading" role="status">Abrindo o bairro…</div>}
     {selected && !walk.active && <section className="city-address" aria-labelledby="city-address-name">
       <span className="city-address-icon"><Icon name={selected.icon} size={24}/></span>
       <div><h2 id="city-address-name">{selected.name}</h2><p>{selected.hint}</p></div>

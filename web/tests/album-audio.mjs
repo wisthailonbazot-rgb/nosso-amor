@@ -124,7 +124,7 @@ async function openBook(page){
 }
 async function edit(page){
   await openBook(page)
-  await page.locator('.ab-right .ab-paper h2').click()
+  await page.locator('.ab-left .ab-paper h2').click()
   await page.locator('.ab-editor[open]').waitFor()
   await clear(page)
 }
@@ -174,7 +174,7 @@ test('Folha só farfalha com deslocamento e pousa uma vez ao chegar à borda ain
   await page.mouse.move(x-b.width*.94,y)
   assert.deepEqual(await slots(page),[2,5])
   await page.mouse.up()
-  await page.locator('.ab-right article[aria-label="Página 3"]').waitFor()
+  await page.locator('.ab-left:not([inert]) article[aria-label="Página 3"]').waitFor()
   assert.deepEqual(await slots(page),[2,5])
   assert.equal(await page.evaluate(()=>events.some(e=>e.overlap)),false)
 })
@@ -279,7 +279,7 @@ test('Foto, mudo e perda de foco respeitam o contato que está ativo',async t=>{
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
   await page.locator('.ab-turn').waitFor({state:'detached'})
   await page.waitForTimeout(1350)
-  assert.equal(await page.locator('.ab-right article').getAttribute('aria-label'),'Página 1')
+  assert.deepEqual(await page.locator('.ab-leaf article').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label'))),['Página 1','Página 2'])
   assert.ok((await slots(page)).every(slot=>slot===2 || slot===3))
   assert.equal(await page.evaluate(()=>liveVoices()),0)
   assert.deepEqual(await page.evaluate(()=>genericTaps),[])

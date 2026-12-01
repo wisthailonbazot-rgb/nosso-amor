@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { api } from '../api'
+import { api, feedback } from '../api'
 import { subscribe, useStore } from '../store'
 import Icon from '../components/Icon'
 import { daysTogether, prettyDay, today } from '../lib/dates'
@@ -37,7 +37,7 @@ export default function Dates() {
   }, [])
 
   useEffect(() => {
-    carregar().catch((e) => setErro(e.message))
+    carregar().catch((e) => setErro(feedback(e, 'Não foi possível carregar as datas.')))
     return subscribe('dates', () => carregar().catch(() => {}))
   }, [carregar])
 
@@ -50,7 +50,7 @@ export default function Dates() {
       setForm({ ...form, title: '' })
       carregar()
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível salvar a data.'))
     }
   }
 
@@ -62,7 +62,7 @@ export default function Dates() {
       refreshMe()
       carregar()
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível salvar o lembrete.'))
     }
   }
 
@@ -207,7 +207,7 @@ export default function Dates() {
               <button
                 className="btn-plain muted"
                 onClick={() =>
-                  api.del(`/api/couple/dates/${d.id}`).then(carregar).catch((e) => setErro(e.message))
+                  api.del(`/api/couple/dates/${d.id}`).then(carregar).catch((e) => setErro(feedback(e, 'Não foi possível apagar a data.')))
                 }
                 aria-label="Apagar"
               >

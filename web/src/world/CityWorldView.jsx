@@ -24,7 +24,7 @@ export default function CityWorldView(props){
   useLayoutEffect(()=>{
     const canvas=document.createElement('canvas')
     canvas.tabIndex=0
-    canvas.setAttribute('aria-label','Bairro em 3D. Toque para caminhar ou escolher um lugar. Arraste para girar. Use dois dedos para deslocar e ajustar o zoom. Use as setas para andar e Enter na porta para selecionar.')
+    canvas.setAttribute('aria-label','Mapa do bairro. Toque para caminhar ou escolher um lugar. Arraste para girar. Use dois dedos para deslocar e ajustar o zoom. Use as setas para andar e Enter na porta para selecionar.')
     host.current.prepend(canvas)
     let alive=true,world
     const fail=()=>{
@@ -123,10 +123,10 @@ export default function CityWorldView(props){
         </button>)}
       </div>
     </div>
-    {failed?<p role="status" className="city-world-fallback">O bairro 3D está indisponível neste aparelho.</p>:
+    {failed?<p role="status" className="city-world-fallback">A vista giratória está indisponível.</p>:
     <div className="city-world-tools" role="group" aria-label="Câmera do bairro">
       <button type="button" aria-pressed={mode==='overview'} onClick={()=>view('overview')}>Ver bairro</button>
-      <button type="button" aria-pressed={mode==='follow'} onClick={()=>view('follow')}>{active?'Seguir passeio':'Seguir avatar'}</button>
+      <button type="button" aria-pressed={mode==='follow'} onClick={()=>view('follow')}>{active?'Seguir passeio':'Seguir personagem'}</button>
       <label className="city-world-locator"><span aria-hidden="true">Locais <small>▾</small></span>
       <select aria-label="Localizar lugar no bairro" value="" onChange={e=>{
         const place=CITY_PLACES.find(p=>p.code===e.target.value)

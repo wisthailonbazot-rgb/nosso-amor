@@ -30,6 +30,6 @@ export function Paper({ page, number, inside, onEdit, onPhoto, drawing, current 
     <Ink strokes={page?.strokes || []} current={current}/>
     {drawing}
     <footer><span>{String(number).padStart(2,'0')}</span>
-      {onEdit && <button className="ab-sr" type="button" onClick={onEdit}>{(page?'Editar página ':'Escrever na página ')+number}</button>}</footer>
+      {onEdit && <button className="ab-sr" type="button" aria-label={(page?'Editar página ':'Escrever na página ')+number} onClick={onEdit}>{page?'Editar':'Escrever'}</button>}</footer>
   </article>
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { api } from '../api'
+import { api, feedback } from '../api'
 import { useStore } from '../store'
 import AvatarView from '../components/AvatarView'
 import Icon from '../components/Icon'
@@ -9,6 +9,7 @@ import { STYLE_LISTS } from '../render/avatar'
 
 // Nome bonito pra cada estilo. O servidor manda o código; quem traduz é a tela.
 const LABEL = {
+  reto: 'Reto', curvas: 'Curvas',
   curto: 'Curto', medio: 'Médio', longo: 'Longo', cacheado: 'Cacheado', coque: 'Coque',
   franja: 'Franja', rabo: 'Rabo', moicano: 'Moicano', chanel: 'Chanel',
   trancas: 'Tranças', afro: 'Black power', raspado: 'Raspado',
@@ -24,7 +25,7 @@ const LABEL = {
   reta: 'Reta', arqueada: 'Arqueada', grossa: 'Grossa', fina: 'Fina',
 }
 
-const label = (code) => LABEL[code] || code
+const label = (code) => LABEL[code] || 'Outro estilo'
 
 const TABS = [
   { key: 'corpo', name: 'Corpo' },
@@ -37,7 +38,7 @@ const TABS = [
 function Swatches({ colors, value, onPick }) {
   return (
     <div className="row wrap" style={{ gap: 8 }}>
-      {colors.map((color) => (
+      {colors.map((color, index) => (
         <button
           key={color}
           className="swatch"
@@ -47,7 +48,7 @@ function Swatches({ colors, value, onPick }) {
             outline: value === color ? '3px solid var(--rose-deep)' : 'none',
             outlineOffset: 2,
           }}
-          aria-label={color}
+          aria-label={`Tom ${index + 1}`} aria-pressed={value === color}
         />
       ))}
     </div>
@@ -98,7 +99,7 @@ export default function AvatarEditor() {
         setSaved(JSON.stringify(mine.config))
         setOptions(opts)
       })
-      .catch((err) => setStatus({ kind: 'error', text: err.message }))
+      .catch((err) => setStatus({ kind: 'error', text: feedback(err, 'Não foi possível carregar o personagem.') }))
   }, [])
 
   const dirty = useMemo(
@@ -126,12 +127,16 @@ export default function AvatarEditor() {
       setStatus({ kind: 'ok', text: 'Pronto, ficou salvo.' })
       refreshMe()
     } catch (err) {
-      setStatus({ kind: 'error', text: err.message })
+      setStatus({ kind: 'error', text: feedback(err, 'Não foi possível salvar o personagem.') })
     }
     setBusy(false)
   }
 
   if (!config || !options) {
+    if (status?.kind === 'error') return <div className="card" role="alert">
+      <p>{status.text}</p>
+      <button className="btn-ghost" onClick={() => window.location.reload()}>Tentar novamente</button>
+    </div>
     return (
       <div className="full-center">
         <div className="spinner" />

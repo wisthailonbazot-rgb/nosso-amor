@@ -63,15 +63,21 @@ async function open(t,slug,live=false){
   return page
 }
 const btn=(p,name)=>p.getByRole('button',{name,exact:true})
-const grant=p=>btn(p,'Compartilhar com o outro perfil')
-const revoke=p=>btn(p,'Revogar acesso do outro perfil')
+async function sharing(page){
+  const summary=page.locator('details > summary').filter({hasText:/^Compartilhamento$/})
+  await summary.waitFor()
+  if(!await summary.evaluate(el=>el.parentElement.open))await summary.click()
+}
+const grant=p=>btn(p,'Compartilhar')
+const revoke=p=>btn(p,'Tornar privada')
 const title='Folha fictícia privada'
 const body='Anotação visível somente após liberação'
 test('Histórico sem autor continua visível nos dois perfis sem atribuir titularidade',async t=>{
   for(const slug of ['ela','ele']){
     const p=await open(t,slug)
     await p.getByRole('heading',{name:'Antiga fictícia'}).waitFor()
-    await p.getByText('Página 1 · Histórico compartilhado').waitFor()
+    await sharing(p)
+    await p.getByRole('group',{name:'Acesso à página 1'}).getByText('Página 1 · Compartilhada',{exact:true}).waitFor()
     assert.equal(await btn(p,'Editar página 1').count(),0)
     assert.equal(await grant(p).count(),0)
     assert.equal(await revoke(p).count(),0)
@@ -81,8 +87,7 @@ test('Histórico sem autor continua visível nos dois perfis sem atribuir titula
 })
 test('Titular cria folha privada, compartilha e revoga com foto ampliada no outro perfil',async t=>{
   const owner=await open(t,'ela'),peer=await open(t,'ele',true)
-  await owner.locator('.ab-scene').press('ArrowRight')
-  await owner.locator('.ab-left article[data-index="1"]').click()
+  await owner.locator('.ab-right article[aria-label="Página 2"]').click()
   await owner.getByText(/A nova folha será privada/).waitFor()
   await owner.getByLabel('Título',{exact:true}).fill(title)
   await owner.getByLabel('Lembrança',{exact:true}).fill(body)
@@ -91,19 +96,22 @@ test('Titular cria folha privada, compartilha e revoga com foto ampliada no outr
     buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64')})
   await btn(owner,'Guardar página').click()
   await owner.getByRole('heading',{name:title}).waitFor()
-  await owner.getByText('Página 2 · Privada').waitFor()
+  await sharing(owner)
+  await owner.getByRole('group',{name:'Acesso à página 2'}).getByText('Página 2 · Privada',{exact:true}).waitFor()
   const entry=(await (await request('ela')).json()).pages.find(p=>p.title===title)
   assert.ok(entry.is_owner && !entry.shared)
   assert.equal((await request('ele','/'+entry.key)).status,404)
   assert.ok(!(await (await request('ele')).json()).pages.some(p=>p.key===entry.key))
-  await peer.locator('.ab-scene').press('ArrowRight')
   await owner.route('**'+base+'/'+entry.key+'/sharing',r=>r.abort('failed'),{times:1})
   await grant(owner).click()
   await owner.getByRole('alert').waitFor()
   assert.equal((await request('ele','/'+entry.key)).status,404)
-  await owner.getByText('Página 2 · Privada').waitFor()
+  await sharing(owner)
+  await owner.getByRole('group',{name:'Acesso à página 2'}).getByText('Página 2 · Privada',{exact:true}).waitFor()
   await grant(owner).click()
   await peer.getByRole('heading',{name:title}).waitFor()
+  await sharing(peer)
+  assert.equal(await grant(peer).count(),0)
   assert.equal(await btn(peer,'Editar página 2').count(),0)
   assert.equal(await revoke(peer).count(),0)
   const zoom=btn(peer,'Ampliar foto 1 da página 2')
@@ -125,7 +133,8 @@ test('Titular cria folha privada, compartilha e revoga com foto ampliada no outr
     assert.equal(await peer.getByRole('heading',{name:title}).count(),0)
     assert.equal((await fetch(new URL(image,backend.api))).status,404)
   }finally{gate.resolve()}
-  await owner.getByText('Página 2 · Privada').waitFor()
+  await sharing(owner)
+  await owner.getByRole('group',{name:'Acesso à página 2'}).getByText('Página 2 · Privada',{exact:true}).waitFor()
   assert.equal((await request('ele','/'+entry.key)).status,404)
   assert.equal((await request('ela','/'+entry.key)).status,200)
 

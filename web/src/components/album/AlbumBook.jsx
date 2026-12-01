@@ -23,9 +23,9 @@ export default function AlbumBook({ pages, detail, open, setOpen, index, setInde
   const volume=useRef(null), layer=useRef(null), pointer=useRef(null), active=useRef(null)
   const frame=useRef(0), suppressClick=useRef(false), lightbox=useRef(null)
   const [turn,setTurn]=useState(null), [photo,setPhoto]=useState(null)
-  const singlePage=useSyncExternalStore(subscribeLayout,isPortrait)
+  const portrait=useSyncExternalStore(subscribeLayout,isPortrait)
   useEffect(()=>{
-    if(!singlePage)return
+    if(!portrait)return
     const meta=document.querySelector('meta[name="viewport"]')
     if(!meta)return
     const previous=meta.content
@@ -34,10 +34,10 @@ export default function AlbumBook({ pages, detail, open, setOpen, index, setInde
     if(previous===readable)return
     meta.content=readable
     return ()=>{if(meta.content===readable)meta.content=previous}
-  },[singlePage])
-  const spread=singlePage ? index : 2*Math.floor((index+1)/2)
+  },[portrait])
+  const spread=2*Math.floor(index/2)+1
   // One extra writable sheet follows the last memory, including in an empty book.
-  const last=singlePage ? pages.length : 2*Math.floor((pages.length+1)/2)
+  const last=2*Math.floor(pages.length/2)+1
   const rightIndex=Math.min(spread,last)
   const photoPage=photo && pages.some(p=>p.key===photo.key) && detail[photo.key]
   const visiblePhoto=photoPage && photoPage.photos.find(p=>p.id===photo.id)
@@ -100,10 +100,10 @@ export default function AlbumBook({ pages, detail, open, setOpen, index, setInde
 
   function begin(dir, grasp=0) {
     if(active.current || (!open && dir<0)) return null
-    const cover=!open || (dir<0 && rightIndex===0)
-    const dest=rightIndex+dir*(singlePage ? 1 : 2)
+    const cover=!open || (dir<0 && rightIndex===1)
+    const dest=rightIndex+dir*2
     if(!cover && (dest<0 || dest>last)) return null
-    const m={cover,dir,from:rightIndex,to:dest,width:volume.current.clientWidth/(singlePage ? 1 : 2),progress:0,grasp,
+    const m={cover,dir,from:rightIndex,to:dest,width:volume.current.clientWidth/2,progress:0,grasp,
       contact:0,lastRustle:0,lifted:false}
     active.current=m
     setTurn(m)
@@ -179,13 +179,13 @@ export default function AlbumBook({ pages, detail, open, setOpen, index, setInde
       suppressClick.current=true
       const tap=p.target.closest('button,.ab-paper')
       const side=tap?.closest('.ab-leaf')
-      if(!singlePage && side && tap.matches('.ab-paper') && pages[Number(tap.dataset.index)]){
+      if(side && tap.matches('.ab-paper') && pages[Number(tap.dataset.index)]){
         const rect=side.getBoundingClientRect()
         const relative=(e.clientX-rect.left)/rect.width
         if(side.classList.contains('ab-right') && relative>.82 && rightIndex<last)return automatic(1)
         if(side.classList.contains('ab-left') && relative<.18)return automatic(-1)
       }
-      if(singlePage && tap?.matches('.ab-paper') && pages[Number(tap.dataset.index)])return
+      if(portrait && tap?.matches('.ab-paper') && pages[Number(tap.dataset.index)])return
       tap?.click()
     }
   }
@@ -214,30 +214,34 @@ export default function AlbumBook({ pages, detail, open, setOpen, index, setInde
       onPointerCancel={e=>end(e,true)} onLostPointerCapture={e=>{if(e.target===e.currentTarget)end(e,true)}}
       onClickCapture={e=>{if(e.detail!==0 && suppressClick.current){e.preventDefault();e.stopPropagation()}}}>
       <div className="ab-volume" ref={volume}>
-        {!singlePage && <div className="ab-leaf ab-left" inert={!open || !!turn}>{sheet(low-1)}</div>}
+        <div className="ab-leaf ab-left" inert={!open || !!turn}>{sheet(low-1)}</div>
         <div className="ab-leaf ab-right" inert={!open || !!turn}>{sheet(high)}</div>
-        {leaf && <Leaf layer={layer} front={sheet(low,false)} back={sheet(singlePage ? high : high-1,false)}/>}
+        {leaf && <Leaf layer={layer} front={sheet(low,false)} back={sheet(high-1,false)}/>}
         <button className="ab-cover" aria-label="Abrir a capa do álbum" aria-hidden={open || undefined} tabIndex={open?-1:0}
           onClick={()=>{if(!open)automatic(1)}}>
           <span className="ab-cover-front"/><span className="ab-cover-lining"><Paper inside/></span>
         </button>
       </div>
     </div>
-    {singlePage && open && <nav className="ab-page-nav" aria-label="Navegação do álbum">
-      <button type="button" disabled={!!turn} onClick={()=>automatic(-1)}>{rightIndex===0?'Capa':'Anterior'}</button>
-      <span aria-live="polite" aria-atomic="true">{rightIndex===pages.length?'Nova página':`Página ${rightIndex+1} de ${pages.length}`}</span>
+    {portrait && open && <nav className="ab-page-nav" aria-label="Navegação do álbum">
+      <button type="button" disabled={!!turn} onClick={()=>automatic(-1)}>{rightIndex===1?'Capa':'Anterior'}</button>
+      <span aria-live="polite" aria-atomic="true">{rightIndex>pages.length?'Nova página':
+        rightIndex===pages.length?`Página ${rightIndex}`:`Páginas ${rightIndex} e ${rightIndex+1}`}</span>
       <button type="button" disabled={!!turn || rightIndex===last} onClick={()=>automatic(1)}>Próxima</button>
     </nav>}
-    {open && !turn && (singlePage ? [rightIndex] : [rightIndex-1,rightIndex]).map(i=>{
+    {open && !turn && pages[rightIndex-1] && <details className="ab-sharing" key={rightIndex}>
+      <summary>Compartilhamento</summary>
+      {[rightIndex-1,rightIndex].map(i=>{
       const page=pages[i]
       if(!page)return null
       return <div key={page.key} className="ab-access" role="group" aria-label={'Acesso à página '+(i+1)}>
         <span>Página {i+1} · {page.is_owner ? (page.shared?'Compartilhada':'Privada') :
-          page.owner_id==null ? 'Histórico compartilhado' : 'Compartilhada com você'}</span>
+          page.owner_id==null ? 'Compartilhada' : 'Compartilhada com você'}</span>
         {page.is_owner && <button type="button" disabled={loading || sharing || !detail[page.key]}
-          onClick={()=>onSharing(page)}>{page.shared?'Revogar acesso do outro perfil':'Compartilhar com o outro perfil'}</button>}
+          onClick={()=>onSharing(page)}>{page.shared?'Tornar privada':'Compartilhar'}</button>}
       </div>
-    })}
+      })}
+    </details>}
     {visiblePhoto && <dialog ref={lightbox} className="ab-lightbox" aria-label="Fotografia ampliada" onClose={()=>{sound?.play('land',.6);setPhoto(null)}}>
       <img src={mediaUrl(visiblePhoto.url)} alt={photoPage.title || 'Fotografia'}/><div><span>{photoPage.title || 'Fotografia'}</span><button autoFocus onClick={()=>lightbox.current.close()}>Fechar foto</button></div>
     </dialog>}

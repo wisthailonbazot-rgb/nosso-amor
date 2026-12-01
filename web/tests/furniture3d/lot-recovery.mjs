@@ -73,7 +73,7 @@ test('503 apenas no sofá em /casa, recuperação por teclado e online', {timeou
   })
   const snap=()=>page.evaluate(()=>sceneItems())
   const others=nodes=>nodes.filter(n=>n.name!=='sofa').map(({kind,id,uuid})=>({kind,id,uuid}))
-  const button=page.getByRole('button',{name:'Recarregar modelos',exact:true})
+  const button=page.getByRole('button',{name:'Carregar detalhes dos móveis',exact:true})
   const canvas=page.locator('.world-drawing canvas[data-ready]')
   const capture=async name=>{
     if(!process.env.HOUSE_SCREENSHOT_DIR)return
@@ -82,7 +82,7 @@ test('503 apenas no sofá em /casa, recuperação por teclado e online', {timeou
   }
   await page.goto('/casa')
   await canvas.waitFor()
-  await page.getByText('1 móvel em versão leve.',{exact:true}).waitFor()
+  await page.getByText('Faltam detalhes em um móvel.',{exact:true}).waitFor()
   await page.waitForFunction(()=>sceneItems().some(n=>n.kind==='pet') && sceneItems().filter(n=>n.kind==='item').length>=4)
   const first=await snap(),sofa=first.find(n=>n.name==='sofa'),baseline=others(first)
   assert.ok(sofa.proxy && baseline.length>=4)
@@ -95,16 +95,16 @@ test('503 apenas no sofá em /casa, recuperação por teclado e online', {timeou
   let unblock
   hold=new Promise(done=>{unblock=done})
   await button.focus();await page.keyboard.press('Enter')
-  await page.getByText('Recarregando modelos…',{exact:true}).waitFor()
+  await page.getByText('Carregando os móveis…',{exact:true}).waitFor()
   await page.evaluate(()=>{for(let i=0;i<4;i++)dispatchEvent(new Event('online'))})
   assert.equal((await snap()).find(n=>n.name==='sofa').uuid,sofa.uuid)
   unblock();hold=null
-  await page.getByText('1 móvel em versão leve.',{exact:true}).waitFor()
+  await page.getByText('Faltam detalhes em um móvel.',{exact:true}).waitFor()
   assert.equal(attempts,2)
   assert.equal((await snap()).find(n=>n.name==='sofa').uuid,sofa.uuid)
   fail=false
   await ctx.setOffline(true);await ctx.setOffline(false)
-  await page.getByText('Todos os móveis em cena estão carregados.',{exact:true}).waitFor()
+  await page.getByText('Móveis prontos.',{exact:true}).waitFor()
   await capture('sofa-recuperado')
   const last=await snap(),real=last.find(n=>n.name==='sofa')
   assert.ok(real && !real.proxy && real.uuid!==sofa.uuid)
@@ -119,12 +119,12 @@ test('503 apenas no sofá em /casa, recuperação por teclado e online', {timeou
   // Re-enter a degraded lot and also recover using only the keyboard.
   fail=true
   await page.reload()
-  await page.getByText('1 móvel em versão leve.',{exact:true}).waitFor()
+  await page.getByText('Faltam detalhes em um móvel.',{exact:true}).waitFor()
   await page.waitForFunction(()=>sceneItems().some(n=>n.kind==='pet') && sceneItems().filter(n=>n.kind==='item').length>=4)
   const again=others(await snap())
   fail=false
   await button.focus();await page.keyboard.press('Space')
-  await page.getByText('Todos os móveis em cena estão carregados.',{exact:true}).waitFor()
+  await page.getByText('Móveis prontos.',{exact:true}).waitFor()
   assert.equal(attempts,reconnectAttempts+2)
   assert.deepEqual(others(await snap()),again)
   assert.deepEqual(await saved(),original)
@@ -132,9 +132,9 @@ test('503 apenas no sofá em /casa, recuperação por teclado e online', {timeou
   await page.reload({waitUntil:'domcontentloaded'})
   await canvas.waitFor()
   await delayedStart
-  await page.getByRole('button',{name:'Planta 2D',exact:true}).click()
+  await page.getByRole('button',{name:'Ver planta',exact:true}).click()
   assert.ok(await delayedClose,'o servidor viu a conexão encerrar antes do fim do GLB')
-  await page.getByRole('button',{name:'Abrir em 3D',exact:true}).click()
+  await page.getByRole('button',{name:'Explorar a casa',exact:true}).click()
   await page.waitForFunction(()=>sceneItems().filter(n=>n.name==='sofa' && !n.proxy).length===1)
   assert.equal(attempts,reconnectAttempts+4)
   assert.deepEqual(await saved(),original)

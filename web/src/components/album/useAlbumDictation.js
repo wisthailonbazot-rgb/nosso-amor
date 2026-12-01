@@ -53,7 +53,7 @@ export function useAlbumDictation(sound, append, report) {
       form.append('file',blob,'ditado.'+ext)
       const result=await api.post('/api/couple/album/dictation',form,{signal:s.abort.signal,timeoutMs:120000})
       if(current.current===s)callbacks.current.append(result.text)
-    }catch(e){if(current.current===s)callbacks.current.report(e.message)}
+    }catch{if(current.current===s)callbacks.current.report('Não consegui transformar o áudio em texto. Tente ditar de novo.')}
     finally{if(current.current===s)cancel()}
   }
   async function start(){
@@ -65,7 +65,13 @@ export function useAlbumDictation(sound, append, report) {
     try{
       s.prepared=prepareIOSAudioContext()
       const mic=await pedirMicrofone()
-      if(!mic.ok)throw new Error(mic.motivo || mic.erro || 'O microfone não foi liberado.')
+      if(!mic.ok){
+        if(current.current===s){
+          callbacks.current.report('Permita o uso do microfone para ditar.')
+          cancel()
+        }
+        return
+      }
       s.stream=mic.stream
       if(s!==current.current){release(s);return}
       const tracks=s.stream.getAudioTracks()
@@ -88,8 +94,8 @@ export function useAlbumDictation(sound, append, report) {
       for(const track of tracks)track.enabled=true
       setPhase('recording')
       s.timer=setTimeout(finish,45000)
-    }catch(e){
-      if(current.current===s){callbacks.current.report(e.message);cancel()}
+    }catch{
+      if(current.current===s){callbacks.current.report('Não consegui iniciar a gravação. Tente de novo.');cancel()}
     }
   }
   return {phase,start,finish,cancel}

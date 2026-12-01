@@ -88,17 +88,17 @@ try{
       await page.waitForFunction(()=>painted.size>=1,null,{timeout:120000})
       const beforeSwitch=requested.slice()
       await page.getByRole('group',{name:'Cômodos'}).getByRole('button',{name:'Quarto',exact:true}).click()
-      await page.getByText('1 móvel em versão leve.',{exact:true}).waitFor()
+      await page.getByText('Faltam detalhes em um móvel.',{exact:true}).waitFor()
       assert.equal(bedAttempts,1)
       const afterRoom=requested.slice(beforeSwitch.length)
       assert.ok(afterRoom.includes('bed.glb'))
-      await page.getByRole('button',{name:'Recarregar modelos',exact:true}).click()
+      await page.getByRole('button',{name:'Carregar detalhes dos móveis',exact:true}).click()
       const beforeOverview=requested.length
       await page.getByRole('button',{name:'Ver lote',exact:true}).click()
       await page.waitForFunction(()=>painted.size===44,null,{timeout:160000})
       assert.equal(bedAttempts,2)
       console.log('Troca de cômodo:',afterRoom,'; lote:',requested.slice(beforeOverview,beforeOverview+8))
-      await page.getByText('Todos os móveis em cena estão carregados.',{exact:true}).waitFor()
+      await page.getByText('Móveis prontos.',{exact:true}).waitFor()
     }
     await page.waitForFunction(()=>painted.size===44,null,{timeout:160000})
     const times=await page.evaluate(()=>{

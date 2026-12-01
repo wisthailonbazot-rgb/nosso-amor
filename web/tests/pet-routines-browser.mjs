@@ -164,7 +164,7 @@ try {
     await panel.getByRole('button', { name: 'Concluir atividade' }).waitFor()
     const scene = a.locator('.world-viewport')
     if (!await scene.count()) {
-      const three = a.getByRole('button', { name: /3D/i })
+      const three = a.getByRole('button', { name: 'Explorar a casa' })
       if (await three.count() === 1) await three.click()
     }
     await scene.scrollIntoViewIfNeeded()

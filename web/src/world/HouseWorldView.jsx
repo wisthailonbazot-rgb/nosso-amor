@@ -35,7 +35,7 @@ export default function HouseWorldView(props) {
   useLayoutEffect(()=>{
     const host=mount.current
     const canvas=document.createElement('canvas')
-    canvas.setAttribute('aria-label','Maquete tridimensional da casa e do quintal. Arraste para girar a vista. Use dois dedos para deslocar e ajustar o zoom.')
+    canvas.setAttribute('aria-label','Casa e quintal. Arraste para girar a vista. Use dois dedos para deslocar e ajustar o zoom.')
     host.append(canvas)
     let engine,closed=false
     const fail=(error)=>{
@@ -175,7 +175,7 @@ export default function HouseWorldView(props) {
     setPeriod(next);world.current?.period(next)
   }
   const resident=props.pets?.find(p=>p.active && p.species) || props.pets?.find(p=>p.species)
-  return <section className={'world-house'+(expanded?' expanded':'')} aria-label="Visualização tridimensional da casa">
+  return <section className={'world-house'+(expanded?' expanded':'')} aria-label="Casa e quintal">
     <div className="world-toolbar">
       <div className="world-switch" aria-label="Enquadramento">
         <button type="button" aria-pressed={!overview} onClick={()=>frame(false)}>{activeRoom?.name || 'Cômodo'}</button>
@@ -205,12 +205,12 @@ export default function HouseWorldView(props) {
       <button type="button" aria-pressed={fullWalls} onClick={()=>{world.current?.walls(!fullWalls);setWalls(!fullWalls)}}>{fullWalls?'Paredes altas':'Paredes em corte'}</button>
       {resident && !editing && <button type="button" aria-pressed={following} onClick={()=>{world.current?.setFollowing(!following);setFollowing(!following);setOverview(false)}}>{'Seguir '+resident.name}</button>}
       <button type="button" ref={expandButton} aria-pressed={expanded} onClick={()=>expand(!expanded)}>{expanded?'Reduzir tela':'Tela cheia'}</button>
-      <button type="button" onClick={onFlat}>Planta 2D</button>
+      <button type="button" onClick={onFlat}>Ver planta</button>
       {models && <button type="button" aria-disabled={!models.count || models.busy}
-        onClick={()=>{if(models.count && !models.busy)world.current?.reloadModels()}}>Recarregar modelos</button>}
+        onClick={()=>{if(models.count && !models.busy)world.current?.reloadModels()}}>Carregar detalhes dos móveis</button>}
       <small role="status" aria-atomic="true" style={models?{flexBasis:'100%',padding:'0 8px 3px'}:undefined}>{models && (
-        models.busy?'Recarregando modelos…':models.count===0?'Todos os móveis em cena estão carregados.':
-          models.count===1?'1 móvel em versão leve.':models.count+' móveis em versão leve.'
+        models.busy?'Carregando os móveis…':models.count===0?'Móveis prontos.':
+          models.count===1?'Faltam detalhes em um móvel.':'Faltam detalhes em '+models.count+' móveis.'
       )}</small>
     </div>
   </section>

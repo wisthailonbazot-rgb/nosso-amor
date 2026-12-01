@@ -29,7 +29,7 @@ export default function Sticker({ code, scale = 3, onClick, className = '', comN
     <canvas ref={ref} className={`pixel-canvas ${className}`} style={{ width: size, height: size }} />
   )
 
-  const nome = STICKER_LABEL[code] || code
+  const nome = STICKER_LABEL[code] || 'Figurinha'
   if (!onClick) return canvas
   return (
     // `aria-label` sempre com o nome falado, nao com o codigo: quem usa leitor

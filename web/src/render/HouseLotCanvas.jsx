@@ -26,11 +26,11 @@ export default function HouseLotCanvas(props) {
   if(flat)return <>
     <HouseLotPlan {...props}/>
     <div className="lot-render-choice">
-      {failed && <span role="status">A planta leve está ativa neste aparelho.</span>}
-      <button type="button" onClick={()=>{setFailed(false);setFlat(false)}}>Abrir em 3D</button>
+      {failed && <span role="status">Você está vendo a planta da casa.</span>}
+      <button type="button" onClick={()=>{setFailed(false);setFlat(false)}}>Explorar a casa</button>
     </div>
   </>
-  if(!Scene)return <div className="lot-loading" role="status">Preparando a casa em 3D…</div>
+  if(!Scene)return <div className="lot-loading" role="status">Abrindo a casa…</div>
   return <Scene {...props} onFlat={()=>setFlat(true)} onFailure={()=>{setFailed(true);setFlat(true)}}/>
 }
 

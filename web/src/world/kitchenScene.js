@@ -42,7 +42,7 @@ export function createKitchenScene(host, getProps, failed) {
   const width = vista.largura, depth = vista.altura
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
-  canvas.setAttribute('aria-label', 'Cozinha em 3D. Arraste para girar, aproxime com dois dedos e toque para cozinhar.')
+  canvas.setAttribute('aria-label', 'Cozinha. Arraste para girar, aproxime com dois dedos e toque para cozinhar.')
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' })
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#eee3d1')

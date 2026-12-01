@@ -32,7 +32,7 @@ export default function ModelInspect({item,onClose}) {
         {mode!=='ready' && <div className="model-inspect-poster"><ItemPreview item={item} scale={1.4}/></div>}
       </div>
       <footer>
-        <span>{m.width} × {m.height} células</span>
+        <span>Ocupa {m.width} × {m.height} quadrados no piso</span>
         {mode==='ready' && <span className="model-turns"><button type="button" onClick={()=>world.current?.turn(-1)} aria-label="Girar móvel à esquerda">↶</button><button type="button" onClick={()=>world.current?.turn(1)} aria-label="Girar móvel à direita">↷</button></span>}
       </footer>
     </article>

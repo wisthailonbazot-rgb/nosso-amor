@@ -250,7 +250,7 @@ test('jardim real, cadência e gestos', {timeout:120000}, async t => {
       assert.equal(await page.evaluate(() => garden.time()), pausado)
       await page.evaluate(() => garden.pause(false))
       await page.waitForFunction(t => garden.time() > t, pausado)
-      await page.getByRole('button',{name:'Tentar jardim em 3D'}).click()
+      await page.getByRole('button',{name:'Tentar abrir a vista giratória'}).click()
       await page.locator('[data-renderer="webgl"]').waitFor()
       assert.equal(await page.locator('.pet-fetch-pixel').count(), 0)
       assert.ok(await page.evaluate(() => garden.time()) >= pausado)

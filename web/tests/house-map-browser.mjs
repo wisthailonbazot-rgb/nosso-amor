@@ -61,7 +61,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       for(const mode of ['3D','2D']){
         await page.goto('/casa')
         await page.locator('.world-drawing canvas[data-ready]').waitFor()
-        if(mode==='2D')await page.getByRole('button',{name:'Planta 2D',exact:true}).tap()
+        if(mode==='2D')await page.getByRole('button',{name:'Ver planta',exact:true}).tap()
         const adopt=page.locator('[data-lot-target="adopt"]')
         assert.equal(await adopt.count(),1)
         await adopt.tap()
@@ -87,7 +87,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       await page.goto('/casa')
       await page.locator('.world-drawing canvas[data-ready]').waitFor()
       for(const mode of ['3D','2D']){
-        if(mode==='2D')await button('Planta 2D').click()
+        if(mode==='2D')await button('Ver planta').click()
         await page.locator('.house-map-stage').scrollIntoViewIfNeeded()
         await pin('pet-'+cat.id).waitFor()
         await page.waitForFunction(()=>{
@@ -107,7 +107,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
     })
     await t.test('planta 2D suspende a pintura fora da tela e retoma ao voltar',async()=>{
       await page.goto('/casa')
-      await button('Planta 2D').click()
+      await button('Ver planta').click()
       const canvas=page.locator('.lot-canvas')
       await canvas.scrollIntoViewIfNeeded()
       await canvas.evaluate(el=>{
@@ -158,7 +158,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       for(const mode of ['3D','2D'])for(const origin of ['etiqueta','corpo']){
         await page.goto('/casa')
         await page.locator('.world-drawing canvas[data-ready]').waitFor()
-        if(mode==='2D')await button('Planta 2D').tap()
+        if(mode==='2D')await button('Ver planta').tap()
         const target=pin('pet-'+rabbit.id)
         await target.waitFor()
         await page.locator(mode==='2D'?'.lot-holder':'.world-drawing').scrollIntoViewIfNeeded()
@@ -222,14 +222,14 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       async function open() {
         await page.goto(entry,{waitUntil:'commit'})
         await page.locator('.world-drawing canvas[data-ready]').waitFor({timeout:90000})
-        if(mode==='2D')await button('Planta 2D').click()
+        if(mode==='2D')await button('Ver planta').click()
         await pin('desk').waitFor()
         assert.equal(await pin('adopt').count(),0)
       }
       await open()
       assert.equal(await page.getByRole('group',{name:'Cômodos'}).count(),0)
       assert.equal(await page.getByRole('region',{name:'Rotinas do bichinho'}).count(),0)
-      assert.equal(await page.getByText(/10 × 8 células/).count(),0)
+      assert.equal(await page.getByText(/10 × 8 quadrados/).count(),0)
       const stage=page.locator('.house-map-stage')
       await stage.scrollIntoViewIfNeeded()
       await page.waitForFunction(mode=>{
@@ -319,7 +319,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       assert.equal((await apiCall('GET','/api/pet')).pet.id,other.id)
       await open()
       await button('Reformar').click()
-      await page.getByText(/10 × 8 células/).waitFor()
+      await page.getByText(/10 × 8 quadrados/).waitFor()
       assert.equal(await page.locator('[data-lot-target]').count(),0)
       await button('Cancelar').click()
       await button('Ver lote').click()
@@ -337,7 +337,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
       for(const mode of ['3D','2D']){
         await page.goto('/casa')
         await page.locator('.world-drawing canvas[data-ready]').waitFor()
-        if(mode==='2D')await button('Planta 2D').click()
+        if(mode==='2D')await button('Ver planta').click()
         await tapGround(mode,sala.x+6.5,sala.y+4.5,false,.35)
         await page.waitForURL('**/chat')
       }
@@ -365,7 +365,7 @@ test('mapa da casa com dois moradores, API real e planta preservada', {timeout:2
           await apiCall('POST','/api/pet/move?pet_id='+cat.id,{room_code:'sala'})
         }
         await page.goto('/casa')
-        await button('Planta 2D').click()
+        await button('Ver planta').click()
         await page.locator('.lot-canvas').waitFor()
         const {col,row}=furniture[index]
         await tapGround('2D',sala.x+col+.5,sala.y+row+.5)

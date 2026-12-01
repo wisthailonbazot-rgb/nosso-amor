@@ -6,9 +6,13 @@ import { useAlbumDictation } from './useAlbumDictation'
 
 const colors=['Sépia','Vermelho','Petróleo','Ocre','Violeta']
 export async function copyPhoto(url) {
-  const response=await fetch(mediaUrl(url))
-  if(!response.ok) throw new Error('A foto não abriu. Tente novamente.')
-  return new File([await response.blob()],'lembranca.jpg',{type:'image/jpeg'})
+  try {
+    const response=await fetch(mediaUrl(url))
+    if(response.ok)return new File([await response.blob()],'lembranca.jpg',{type:'image/jpeg'})
+  }catch{
+    // A failed download and an interrupted download have the same recovery.
+  }
+  throw new Error('A foto não abriu. Tente novamente.')
 }
 
 export default function AlbumEditor({ initial, number, close, onSaved, sound, dictation }) {
@@ -117,7 +121,7 @@ export default function AlbumEditor({ initial, number, close, onSaved, sound, di
   const surface=<div className="ab-draw-surface" aria-label="Área para desenhar na página"
     onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}/>
   return <dialog ref={dialog} className="ab-editor" aria-labelledby="ab-edit-title" data-album-audio onCancel={e=>{e.preventDefault();cancel()}}>
-    <header><div><small>Nosso livro de aventuras</small><h2 id="ab-edit-title">{page.revision?'Editar página':'Nova página'}</h2></div>
+    <header><h2 id="ab-edit-title">{page.revision?'Editar página':'Nova página'}</h2>
       <button type="button" onClick={cancel} disabled={busy} aria-label="Fechar editor">×</button></header>
     <div className="ab-editor-scroll">
       {(!page.revision || conflict) && <p className="ab-private-note">A nova folha será privada. Depois de guardar, você pode compartilhá-la no álbum.</p>}

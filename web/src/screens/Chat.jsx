@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { pedirMicrofone } from '../lib/microfone'
-import { api, mediaUrl } from '../api'
+import { api, feedback, mediaUrl } from '../api'
 import { subscribe, useStore } from '../store'
 import Icon from '../components/Icon'
 import Sticker from '../components/Sticker'
@@ -120,21 +120,15 @@ function useRecorder() {
         ok: false,
         reason: window.isSecureContext
           ? 'Este navegador não grava áudio.'
-          : 'Sem HTTPS o navegador não deixa gravar áudio. Abra o app pelo endereço com cadeado.',
+          : 'Abra o app por uma conexão segura para gravar áudio.',
       }
     }
     const pedido = await pedirMicrofone()
     if (!pedido.ok) {
       try { await preparedContext?.close?.() } catch { /* sem efeito */ }
-      // O NOME CRU DO ERRO VAI JUNTO, sempre.
-      //
-      // Sem ele, "não envia áudio" chega até mim como três palavras e eu
-      // respondo com palpite — foi o que aconteceu três rodadas seguidas. Com
-      // ele, uma foto da tela já diz qual das cinco causas é.
-      const cru = pedido.resumo ? ` [${pedido.resumo}]` : ''
       return {
         ok: false,
-        reason: `${pedido.motivo}${cru}`,
+        reason: pedido.motivo,
         passos: [...(pedido.passos || []),
           ...(pedido.depois?.length ? [`— ${pedido.tituloDepois}`, ...pedido.depois] : [])],
       }
@@ -146,7 +140,7 @@ function useRecorder() {
       capture = await startVoiceCapture(stream, { preparedContext })
     } catch (err) {
       stream.getTracks().forEach((t) => t.stop())
-      return { ok: false, reason: `Este aparelho recusou a gravação (${err?.name || 'erro'}).` }
+      return { ok: false, reason: 'Não foi possível iniciar a gravação. Confira o microfone e tente novamente.' }
     }
 
     ref.current.capture = capture
@@ -172,7 +166,7 @@ function useRecorder() {
       }
       return { ok: true, ...result, duration: Date.now() - inicio }
     } catch (err) {
-      return { ok: false, reason: `Não consegui fechar o áudio (${err?.name || err?.message || 'erro'}).` }
+      return { ok: false, reason: 'Não foi possível concluir a gravação. Grave o áudio novamente.' }
     } finally {
       ref.current.capture = null
     }
@@ -295,7 +289,7 @@ function Audio({ src, duration }) {
         if (e?.name === 'NotAllowedError') {
           setErro('Toque em Tocar para iniciar o áudio.')
         } else {
-          const motivo = await porQueNaoTocou(el, usarAAC ? src : fixo, e, usarAAC)
+          const motivo = await porQueNaoTocou(el, usarAAC ? src : fixo, usarAAC)
           if (tentativa.current === id) setErro(motivo)
         }
       }
@@ -351,24 +345,23 @@ function Audio({ src, duration }) {
  * resolve a dúvida em uma linha, e é o que separa uma mensagem verdadeira de uma
  * acusação errada ao aparelho da pessoa.
  */
-async function porQueNaoTocou(el, url, erro, copiaAAC = false) {
+async function porQueNaoTocou(el, url, copiaAAC = false) {
   const codigo = el?.error?.code
   if (codigo === 2) return 'A internet caiu no meio do áudio. Tenta de novo.'
   if (codigo === 3) return 'O arquivo deste áudio chegou corrompido.'
   try {
     const r = await fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-0' } })
     if (r.status === 401 || r.status === 403) {
-      return 'O endereço deste áudio venceu. Puxa a conversa pra baixo pra recarregar.'
+      return 'Abra a conversa novamente para ouvir este áudio.'
     }
-    if (r.status === 404) return 'Este áudio não está mais no servidor.'
-    if (!r.ok) return `O servidor recusou o áudio (${r.status}).`
-    if (copiaAAC) return 'Não consegui tocar a cópia compatível. Toque para tentar de novo.'
-    const bytes = Number(r.headers.get('content-range')?.split('/')[1] || r.headers.get('content-length') || 0)
-    if (bytes === 0) return 'Este áudio foi gravado vazio (0 byte) — não há som nele.'
-    const tipo = r.headers.get('content-type') || '?'
-    return `O arquivo chegou inteiro (${tipo}, ${(bytes / 1024).toFixed(0)} KB), mas este navegador não sabe tocar esse formato.`
+    if (r.status === 404) return 'Este áudio não está mais disponível.'
+    if (!r.ok) return 'Não foi possível abrir o áudio agora. Tente novamente.'
+    if (copiaAAC) return 'Não consegui tocar este áudio. Toque para tentar de novo.'
+    const tamanho = r.headers.get('content-range')?.split('/')[1] ?? r.headers.get('content-length')
+    if (tamanho === '0') return 'A gravação está vazia.'
+    return 'Este navegador não conseguiu reproduzir o áudio.'
   } catch {
-    return `Não consegui tocar este áudio (${erro?.name || 'motivo desconhecido'}).`
+    return 'Não foi possível ouvir o áudio. Confira sua conexão e tente novamente.'
   }
 }
 
@@ -581,7 +574,7 @@ export default function Chat() {
   const carregar = sincronizar
 
   useEffect(() => {
-    carregar().catch((e) => setErro(e.message))
+    carregar().catch((e) => setErro(feedback(e, 'Não foi possível carregar a conversa.')))
 
     // Voltar pro app precisa BUSCAR o que perdeu.
     //
@@ -665,7 +658,7 @@ export default function Chat() {
       await api.post('/api/chat', { content: conteudo, reply_to: respondendo?.id || null })
       setRespondendo(null)
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível enviar a mensagem.'))
       setTexto(conteudo) // devolve o texto: perder o que foi escrito é imperdoável
     }
     setEnviando(false)
@@ -677,7 +670,7 @@ export default function Chat() {
       await api.post('/api/chat', { sticker: code, reply_to: respondendo?.id || null })
       setRespondendo(null)
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível enviar a figurinha.'))
     }
   }
 
@@ -689,7 +682,7 @@ export default function Chat() {
     try {
       await api.post('/api/chat/image', form)
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível enviar a foto.'))
     }
     setEnviando(false)
   }
@@ -719,7 +712,7 @@ export default function Chat() {
       if (legenda) setTexto('')
       setRespondendo(null)
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível enviar o vídeo.'))
     }
     setEnvioLabel('')
     setEnviando(false)
@@ -750,7 +743,7 @@ export default function Chat() {
       // ainda precisa terminar com sucesso ou erro — nunca ficar pendurado.
       await api.post('/api/chat/audio', form, { timeoutMs: 90000 })
     } catch (e) {
-      setErro(e.message)
+      setErro(feedback(e, 'Não foi possível enviar o áudio.'))
     }
     setEnviando(false)
   }
@@ -816,7 +809,7 @@ export default function Chat() {
           ))}
           {marcada.sender_id === user.id && (
             <button className="btn-sm btn-danger" onClick={() => {
-              api.del(`/api/chat/${marcada.id}`).catch((err) => setErro(err.message))
+              api.del(`/api/chat/${marcada.id}`).catch((err) => setErro(feedback(err, 'Não foi possível apagar a mensagem.')))
               setMarcada(null)
             }}>Apagar</button>
           )}

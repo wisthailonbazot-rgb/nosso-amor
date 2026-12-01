@@ -7,7 +7,7 @@ const stationNames = {
 }
 
 function nameOf(station, ingredients) {
-  return stationNames[station.tipo] || ingredients[station.ing]?.nome || station.ing
+  return stationNames[station.tipo] || ingredients[station.ing]?.nome || 'Estação'
 }
 
 export default function KitchenStage({ vista, agoraServidor, aoEstacao, rotulos, ajuda, telaCheia, fallback }) {
@@ -76,7 +76,7 @@ export default function KitchenStage({ vista, agoraServidor, aoEstacao, rotulos,
           <button type="button" onClick={() => engine.current?.reset()}>Centralizar</button>
         </>}
         <button type="button" onClick={() => choose(three ? '2d' : '3d')}>
-          {three ? 'Ver em 2D' : unavailable ? 'Tentar cozinha em 3D' : 'Ver em 3D'}
+          {three ? 'Ver de cima' : unavailable ? 'Tentar abrir a vista giratória' : 'Explorar a cozinha'}
         </button>
       </div>
     </section>

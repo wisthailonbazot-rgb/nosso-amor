@@ -100,7 +100,7 @@ export default function Shop() {
       return true
     } catch (err) {
       const refused=err.status>=400 && err.status<500 && err.status!==408
-      setStatus({kind:'error',text:refused ? err.message : 'A confirmação não chegou. Use Retomar compra para conferir a mesma tentativa.'})
+      setStatus({kind:'error',text:refused ? err.message : 'A compra ainda não foi confirmada. Toque em Retomar compra para conferir.'})
       return refused
     } finally{pending.current=null;setBusyCode(null)}
   }
@@ -160,14 +160,14 @@ export default function Shop() {
       {!groups.length && <p role="status">Nenhum item encontrado.</p>}
       {groups.map((group) => (
         <div key={group.code}>
-          <p className="group-title">{GROUP_LABEL[group.code] || group.code}</p>
+          <p className="group-title">{GROUP_LABEL[group.code] || 'Outros itens'}</p>
           <div className="shop-grid">
             {group.items.map((item) => {
 
               return (
                 <div key={item.code} className={`shop-item ${item.owned ? 'owned' : ''}`}>
                   {item.category==='house' && Object.hasOwn(FURNITURE_SIZES,item.metadata?.shape) ?
-                    <button type="button" className="shop-preview" onClick={()=>setInspecting(item)} aria-label={'Examinar '+item.name+' em 3D'}>
+                    <button type="button" className="shop-preview" onClick={()=>setInspecting(item)} aria-label={'Examinar '+item.name}>
                       <ItemPreview item={item} avatarConfig={avatar} scale={2}/>
                       <span className="shop-inspect-hint" aria-hidden="true"><Icon name="inspect" size={15}/></span>
                     </button> : <div className="shop-preview">

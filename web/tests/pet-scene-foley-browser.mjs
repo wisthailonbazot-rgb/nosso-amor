@@ -57,7 +57,7 @@ test('foley em Casa, Pet e bairro com gestos reais', {timeout:240000}, async t=>
       await page.goto('/casa')
       await page.locator('canvas[data-ready],canvas.lot-canvas').first().waitFor()
       if(flat){
-        await button('Planta 2D').click()
+        await button('Ver planta').click()
         await page.locator('canvas.lot-canvas').waitFor()
       }
       await page.getByText('Rotinas de Sala',{exact:true}).click()
@@ -97,7 +97,7 @@ test('foley em Casa, Pet e bairro com gestos reais', {timeout:240000}, async t=>
       const canvas=page.locator('.pet-garden-view[data-renderer="webgl"] canvas')
       await canvas.evaluate(element => element.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
       await page.locator('.pet-garden-view[data-renderer="fallback"]').waitFor()
-      await button('Tentar jardim em 3D').click()
+      await button('Tentar abrir a vista giratória').click()
       await canvas.waitFor()
       assert.equal(await page.locator('.pet-fetch-score').innerText(),score)
       assert.equal(await button('Retomar').count(),1)

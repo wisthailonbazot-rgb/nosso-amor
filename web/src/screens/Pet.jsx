@@ -18,6 +18,7 @@ const STAT = {
   hunger: ['Barriguinha', 'bag'], happiness: ['Alegria', 'heart'],
   energy: ['Energia', 'sparkle'], hygiene: ['Higiene', 'drop'],
 }
+const roomLocation = { sala: 'na sala', cozinha: 'na cozinha', quarto: 'no quarto', varanda: 'na varanda', quintal: 'no quintal', banheiro: 'no banheiro' }
 const MOOD = {
   feliz: 'feliz e bem cuidado', ok: 'tranquilo', triste: 'sentindo falta de vocês',
   faminto: 'com muita fome', imundo: 'precisando de banho', doente: 'doente — precisa de cuidados',
@@ -404,7 +405,7 @@ export default function Pet() {
   }
   return <>
     <div className="pet-tela pet-garden-screen">
-    <div className="row between"><div><h1 className="screen-title pet-name">{pet.name}</h1><p className="muted small pet-sub">{pet.species_name} · nível {pet.level} · {pet.stage}</p></div><span className={`pill ${pet.sick ? 'rose' : 'sage'}`}>{MOOD[pet.mood] || pet.mood}</span></div>
+    <div className="row between"><div><h1 className="screen-title pet-name">{pet.name}</h1><p className="muted small pet-sub">{pet.species_name} · nível {pet.level} · {pet.stage}</p></div>{MOOD[pet.mood] && <span className={`pill ${pet.sick ? 'rose' : 'sage'}`}>{MOOD[pet.mood]}</span>}</div>
     {/* A casa pode ter mais de um bichinho. A fila mostra todos e troca quem
         está na tela — de graça, e sem apagar nada de ninguém. */}
     {pets.length > 1 && (
@@ -560,6 +561,6 @@ export default function Pet() {
         <ItemPreview item={{ code: arrasto.code, category: 'pet', subcategory: tab }} scale={1.6} />
       </span>
     )}
-    {pet.mess_count > 0 && <div className="card mess-list"><p className="card-title">A casa não se limpa sozinha</p>{pet.mess.map((m) => <div className="row between" key={m.id}><span><Icon name="drop" size={16} /> Sujeira na {m.room_code}</span><button className="btn btn-sm btn-sage" disabled={!!busy} onClick={() => act(`mess/${m.id}/clean`, undefined, 'Uma sujeira a menos.')}>Limpar</button></div>)}</div>}
+    {pet.mess_count > 0 && <div className="card mess-list"><p className="card-title">A casa não se limpa sozinha</p>{pet.mess.map((m) => <div className="row between" key={m.id}><span><Icon name="drop" size={16} /> Sujeira {roomLocation[m.room_code] || 'na casa'}</span><button className="btn btn-sm btn-sage" disabled={!!busy} onClick={() => act(`mess/${m.id}/clean`, undefined, 'Uma sujeira a menos.')}>Limpar</button></div>)}</div>}
   </>
 }

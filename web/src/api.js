@@ -53,6 +53,43 @@ export class ApiError extends Error {
   }
 }
 
+// Only reviewed, user-facing validation messages may cross into the interface.
+const validationMessages = new Set([
+  'Login ou senha errados', 'Senha atual errada', 'Digite um nome com pelo menos 2 letras',
+  'Vocês não começaram no futuro', 'Data inválida', 'Data não encontrada',
+  'Não dá pra registrar no futuro', 'O fim não pode ser antes do início',
+  'O intervalo se sobrepõe a outra menstruação registrada', 'Não havia registro nesse dia',
+  'Só quem registra o ciclo pode mudar isso', 'O ciclo está privado', 'Fluxo inválido',
+  'Humor inválido', 'Essa missão ainda não terminou', 'Essa recompensa já foi recebida',
+  'Essa tarefa é da outra pessoa', 'Quem concluiu foi a outra pessoa', 'Tarefa não encontrada',
+  'Essa tarefa não está concluída', 'A mensagem respondida não existe mais',
+  'Só dá pra apagar o que você mandou', 'Essa figurinha não existe', 'Mensagem não encontrada',
+])
+
+function responseMessage(status, detail) {
+  if (status >= 400 && status < 500 && validationMessages.has(detail)) return detail
+  if (status === 400 && typeof detail === 'string') {
+    const refund = /^Você já gastou essas moedas\. Precisa de (\d{1,9}) para desfazer\.$/.exec(detail)
+    if (refund) return `Você precisa de ${refund[1]} corações para desfazer.`
+  }
+  switch (status) {
+    case 400:
+    case 422: return 'Confira os dados informados e tente novamente.'
+    case 401: return 'Entre novamente para continuar.'
+    case 403: return 'Seu perfil não tem permissão para fazer isso.'
+    case 404: return 'Este conteúdo não está mais disponível.'
+    case 409: return 'O registro mudou. Confira como ele está antes de tentar novamente.'
+    case 413: return 'O arquivo é grande demais. Escolha um menor.'
+    case 415: return 'Este arquivo não pode ser usado. Escolha outro.'
+    case 429: return 'Aguarde um pouco antes de tentar novamente.'
+    default: return 'Não foi possível concluir agora. Tente novamente em instantes.'
+  }
+}
+
+export function feedback(error, fallback) {
+  return error instanceof ApiError ? error.message : fallback
+}
+
 export function apiUrl(path) {
   return `${BASE}${path}`
 }
@@ -128,7 +165,7 @@ async function request(method, path, body, options = {}) {
   } catch {
     if (expired) throw new ApiError(0, 'A conexão demorou demais. Confira os dados móveis e tente novamente.')
     if (externalSignal?.aborted) throw new ApiError(0, 'Pedido cancelado.')
-    throw new ApiError(0, 'Sem conexão com o servidor')
+    throw new ApiError(0, 'Confira sua conexão e tente novamente.')
   } finally {
     clearTimeout(timeout)
     externalSignal?.removeEventListener('abort', cancel)
@@ -138,11 +175,11 @@ async function request(method, path, body, options = {}) {
   try {
     data = text ? JSON.parse(text) : null
   } catch {
-    data = text
+    if (response.ok) throw new ApiError(response.status, 'Não foi possível carregar os dados. Tente novamente.')
   }
 
   if (!response.ok) {
-    const detail = (data && data.detail) || (typeof data === 'string' ? data : '') || 'Deu erro'
+    const detail = responseMessage(response.status, data?.detail)
     // Uma resposta da identidade anterior pode chegar depois de um novo login.
     if (response.status === 401 && token && getToken() === token) setToken('')
     throw new ApiError(response.status, detail, data)

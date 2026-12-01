@@ -466,8 +466,7 @@ export default function GameNaval({ telaCheia = false }) {
     return (
       <div className={`naval ${telaCheia ? 'cheia' : ''}`}>
         <p className="muted small">
-          Esconda a sua frota: {modelo.join(', ')} casas. Só você vê onde ela
-          está — o servidor não manda a sua posição pro outro celular.
+          Posicione os navios de {modelo.join(', ')} casas. Só você vê onde eles estão.
         </p>
         <Tabuleiro
           lado={lado}
