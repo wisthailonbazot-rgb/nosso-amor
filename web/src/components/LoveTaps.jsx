@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { api } from '../api'
+import { api, feedback } from '../api'
 import Sticker from './Sticker'
 import { Chuva, FIGURINHA_DO_TOQUE as FIGURINHA } from './AvisosAoVivo'
 
@@ -28,7 +28,7 @@ export default function LoveTaps({ partnerName }) {
       await api.post('/api/couple/taps', { type: code })
       setChuva(code)
     } catch (e) {
-      setAviso(e.message)
+      setAviso(feedback(e, 'Não foi possível enviar o toque.'))
     }
     setEnviando('')
   }

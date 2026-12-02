@@ -148,7 +148,15 @@ test('recado histórico WebM no player de dois perfis e microfone iPhone em banc
     const paused = await player.locator('audio').evaluate(el => [el.paused, el.currentTime])
     assert.ok(paused[0] && paused[1] > 0)
     await play(player)
-    await player.waitForFunction(() => document.querySelector('audio').ended)
+    try {
+      await player.waitForFunction(() => document.querySelector('audio').ended)
+    } catch (error) {
+      const state = await player.locator('audio').evaluate(el => ({
+        paused: el.paused, time: el.currentTime, duration: el.duration, error: el.error?.code,
+        compatible: new URL(el.currentSrc).searchParams.has('compat'),
+      }))
+      throw new Error('O áudio não chegou ao fim: ' + JSON.stringify(state), { cause: error })
+    }
     assert.equal(await player.locator('audio').evaluate(el => new URL(el.currentSrc).searchParams.get('compat')), 'aac')
     const maxSeconds = await player.evaluate(() => window.maxSeconds)
     assert.ok(maxSeconds > 2.4, 'Progresso medido no WebKit: ' + maxSeconds)

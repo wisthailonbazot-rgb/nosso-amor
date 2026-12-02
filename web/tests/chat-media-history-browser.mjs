@@ -189,16 +189,23 @@ test('histórico com dois perfis, service worker, MP4/AAC, filme e seletor da c�
     const img = sender.locator('img.msg-img')
     await img.waitFor()
     await img.evaluate(el => el.decode())
-    const fullPhoto = await img.locator('..').getAttribute('href')
-    await bytesAndRange(sender,fullPhoto,'image/jpeg')
-    const [viewer] = await Promise.all([sender.waitForEvent('popup'),img.click()])
-    const picture = await viewer.locator('img').evaluate(async img => {
+    const conversation = sender.url()
+    await img.click()
+    const viewer = sender.getByRole('dialog', { name: 'Foto da conversa' })
+    const photoInDialog = viewer.getByRole('img')
+    await photoInDialog.waitFor()
+    await bytesAndRange(sender, await photoInDialog.getAttribute('src'), 'image/jpeg')
+    assert.equal(sender.url(), conversation)
+    await viewer.getByRole('button', { name: 'Ampliar' }).click()
+    await viewer.getByRole('button', { name: 'Ajustar à tela' }).waitFor()
+    const picture = await photoInDialog.evaluate(async img => {
       await img.decode()
       const ctx=document.createElement('canvas').getContext('2d')
       ctx.drawImage(img,0,0)
       return [img.naturalWidth,img.naturalHeight,...ctx.getImageData(2,2,1,1).data]
     })
-    await viewer.close()
+    await viewer.getByRole('button', { name: 'Fechar foto' }).click()
+    await viewer.waitFor({ state: 'hidden' })
     assert.deepEqual(picture.slice(0,2),[144,96])
     assert.ok(picture[2]>225 && picture[3]<25 && picture[4]<25)
     for (const page of [sender,receiver]) {

@@ -62,7 +62,7 @@ export default function Dates() {
       refreshMe()
       carregar()
     } catch (e) {
-      setErro(feedback(e, 'Não foi possível salvar o lembrete.'))
+      setErro(feedback(e, 'Não foi possível salvar a data de início.'))
     }
   }
 

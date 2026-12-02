@@ -68,7 +68,8 @@ export function Chuva({ code, aoTerminar }) {
 
 /** Resumo curto da mensagem, pra caber numa linha da faixa. */
 function resumir(msg) {
-  if (msg.type === 'photo') return 'mandou uma foto'
+  if (msg.type === 'video') return 'mandou um vídeo'
+  if (msg.type === 'image' || msg.type === 'photo') return 'mandou uma foto'
   if (msg.type === 'audio') return 'mandou um áudio'
   if (msg.type === 'sticker') return 'mandou uma figurinha'
   const texto = (msg.content || '').trim()

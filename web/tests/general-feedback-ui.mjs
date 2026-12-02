@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import vm from 'node:vm'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
@@ -50,10 +51,54 @@ test('login, avisos e recuperação de tela preservam as ações sem expor o err
     await page.getByRole('heading', { name: 'Avisos', exact: true }).waitFor()
     await page.getByText('Nenhum aviso por aqui ainda.').waitFor()
     await clean()
+
+    await page.route('**/api/tasks', r => r.fulfill({ status: 500, json: { detail: internal } }))
+    await page.goto(origin + '/tarefas')
+    await page.getByRole('alert').waitFor()
+    await clean()
+    await page.unroute('**/api/tasks')
+    await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    await page.getByRole('heading', { name: 'Tarefas' }).waitFor()
+
+    for (const route of ['/perfil', '/nos', '/mais', '/datas', '/perfil/avatar']) {
+      await page.goto(origin + route)
+      await page.getByRole('heading', { level: 1 }).waitFor()
+      await clean()
+    }
+
+    await page.goto(origin + '/chat')
+    const composer = page.getByPlaceholder('mensagem')
+    await composer.fill('O texto que escrevi continua aqui')
+    await page.route('**/api/chat', route => route.request().method() === 'POST'
+      ? route.fulfill({ status: 422, json: { detail: [{ msg: internal }] } })
+      : route.continue())
+    await composer.press('Enter')
+    await page.getByText('Confira os dados informados e tente novamente.').waitFor()
+    assert.equal(await composer.inputValue(), 'O texto que escrevi continua aqui')
+    await clean()
   } finally {
     await browser?.close()
     await server?.close()
     await backend.close()
     await rm(dir, { recursive: true, force: true, maxRetries: 4 })
   }
+})
+
+test('aviso do aparelho descarta carga ilegível e conserva a mensagem do casal', async () => {
+  let push
+  const shown = []
+  const self = {
+    addEventListener(event, fn) { if (event === 'push') push = fn },
+    registration: {
+      async showNotification(title, options) { shown.push([title, options.body]) },
+    },
+  }
+  vm.runInNewContext(await readFile(new URL('../public/sw.js', import.meta.url), 'utf8'), { self })
+  for (const raw of ['Traceback /api/interno?token=segredo', 'null',
+    JSON.stringify({ title: 'Novo recado', body: 'Nos vemos às oito?' })]) {
+    let delivered
+    push({ data: { json: () => JSON.parse(raw), text: () => raw }, waitUntil(work) { delivered = work } })
+    await delivered
+  }
+  assert.deepEqual(shown, [['Nosso app', ''], ['Nosso app', ''], ['Novo recado', 'Nos vemos às oito?']])
 })

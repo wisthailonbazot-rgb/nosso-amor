@@ -240,9 +240,7 @@ export default function Profile() {
         {needsHomeScreen && (
           <div className="alert alert-info">
             <strong>iPhone:</strong> toque no botão de compartilhar do Safari →{' '}
-            <em>Adicionar à Tela de Início</em>, e abra o app pelo ícone. Aberto direto
-            no Safari, o iPhone não entrega notificação — não é problema do app, é
-            regra da Apple.
+            <em>Adicionar à Tela de Início</em>. Depois, abra o app pelo ícone para ligar os avisos.
           </div>
         )}
 

@@ -365,6 +365,38 @@ async function porQueNaoTocou(el, url, copiaAAC = false) {
   }
 }
 
+function FotoDaConversa({ msg }) {
+  const dialog = useRef(null)
+  const [aberta, setAberta] = useState(false)
+  const [ampliada, setAmpliada] = useState(false)
+
+  return <>
+    <button className="btn-plain" aria-label="Abrir foto" onClick={event => {
+      event.stopPropagation()
+      setAberta(true)
+      dialog.current.showModal()
+    }}>
+      <img src={mediaUrl(msg.thumb)} alt="" className="msg-img" />
+    </button>
+    <dialog aria-label="Foto da conversa" ref={dialog} onClose={() => {
+      setAberta(false)
+      setAmpliada(false)
+    }}>
+      {aberta && <>
+        <div className="row between">
+          <button onClick={() => setAmpliada(value => !value)}>{ampliada ? 'Ajustar à tela' : 'Ampliar'}</button>
+          <button onClick={() => dialog.current.close()}>Fechar foto</button>
+        </div>
+        <div style={{ maxWidth: '85vw', maxHeight: '75vh', overflow: 'auto' }}>
+          <img src={mediaUrl(msg.media)} alt="Foto da conversa" style={{
+            display: 'block', maxWidth: ampliada ? 'none' : '85vw', maxHeight: ampliada ? 'none' : '75vh',
+          }} />
+        </div>
+      </>}
+    </dialog>
+  </>
+}
+
 /**
  * Uma mensagem na conversa.
  *
@@ -474,11 +506,7 @@ function Bolha({ msg, minha, citada, autorCitado, marcada, onMarcar, onResponder
 
         {msg.type === 'sticker' && <Sticker code={msg.sticker} scale={3} />}
 
-        {msg.type === 'image' && (
-          <a href={mediaUrl(msg.media)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-            <img src={mediaUrl(msg.thumb)} alt="" className="msg-img" />
-          </a>
-        )}
+        {msg.type === 'image' && <FotoDaConversa msg={msg} />}
 
         {msg.type === 'audio' && <Audio key={msg.media?.split('?')[0]} src={mediaUrl(msg.media)} duration={msg.duration_ms} />}
 

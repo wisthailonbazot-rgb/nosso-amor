@@ -21,7 +21,8 @@
 // v17 abre a casa como início e guarda a nova entrada dos mapas e minigames.
 // v18 guarda o calendário e o jardim atualizados na mesma versão da entrada.
 // v19 atualiza a leitura do álbum em duas páginas no celular.
-const CACHE = 'casal-v19'
+// v20 entrega a foto na conversa e as mensagens revisadas.
+const CACHE = 'casal-v20'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 async function fetchWithTimeout(request, timeoutMs, { verificarCorpo = false, controller = new AbortController() } = {}) {
